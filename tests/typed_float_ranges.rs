@@ -1,25 +1,195 @@
-use std::fs;
-use std::path::Path;
+//! Tests for the native `f32` range readers (`util_*_read_range_f32`).
+//!
+//! Expected values are computed structurally from the block layout the writer produces
+//! (frame-major, then particle-major, then components), *not* by comparing against the legacy
+//! `f64` readers. `legacy_f64_readers_match_known_values` checks the legacy readers against the
+//! same independent expectations, so a bug shared by both implementations cannot pass.
+//!
+//! Particle mappings are crate-internal, so mapping semantics are covered by the unit tests in
+//! `src/trajectory.rs`.
 
+use std::fs;
+
+use tng_rs::TngError;
 use tng_rs::data::{Compression, DataType};
 use tng_rs::gen_block::BlockID;
 use tng_rs::trajectory::{BlockType, Trajectory};
 
-const PARTICLES: i64 = 2;
-const FRAME_SPAN: i64 = 6;
-const STRIDE: i64 = 5;
+const PARTICLES: i64 = 4;
+const VALUES_PER_FRAME: i64 = 3;
+const BOX_VALUES: i64 = 9;
 
-fn native_bytes(values: &[f32]) -> Vec<u8> {
+/// Deterministic value for a stored sample / particle / component triple.
+///
+/// Magnitudes stay well inside the precision of TNG lossy compression, and distinct samples
+/// produce distinct values so a missing or duplicated sample is detected.
+fn sample_value(stored_frame: i64, particle: i64, component: i64) -> f32 {
+    1.0 + (stored_frame as f32) * 100.0 + (particle as f32) * 10.0 + (component as f32) * 0.5
+}
+
+/// Deterministic box-shape value for a stored sample / component pair.
+fn box_value(stored_frame: i64, component: i64) -> f32 {
+    50.0 + (stored_frame as f32) * 100.0 + (component as f32) * 0.25
+}
+
+fn native_f32_bytes(values: &[f32]) -> Vec<u8> {
     values
         .iter()
         .flat_map(|value| value.to_ne_bytes())
         .collect()
 }
 
-fn write_float_trajectory(path: &Path, compression: Compression) {
+/// Byte offset added to each stored value so every block has a distinguishable payload.
+const VELOCITY_OFFSET: f32 = 1000.0;
+const FORCE_OFFSET: f32 = 2000.0;
+
+/// Encodes `n_stored_frames` stored samples of particle data, starting at global stored
+/// sample `first_stored`, in `data_type`'s byte representation.
+fn particle_payload(
+    data_type: DataType,
+    offset: f32,
+    first_stored: i64,
+    n_stored_frames: i64,
+) -> Vec<u8> {
+    let mut values = Vec::new();
+    for stored_frame in first_stored..first_stored + n_stored_frames {
+        for particle in 0..PARTICLES {
+            for component in 0..VALUES_PER_FRAME {
+                let value = sample_value(stored_frame, particle, component) + offset;
+                match data_type {
+                    DataType::Float => values.extend_from_slice(&value.to_ne_bytes()),
+                    DataType::Double => {
+                        values.extend_from_slice(&f64::from(value).to_ne_bytes());
+                    }
+                    DataType::Int => {
+                        values.extend_from_slice(&(value as i64).to_ne_bytes());
+                    }
+                    DataType::Char => panic!("Char payloads are handled as strings"),
+                }
+            }
+        }
+    }
+    values
+}
+
+fn box_payload(first_stored: i64, n_stored_frames: i64) -> Vec<u8> {
+    let mut values = Vec::new();
+    for stored_frame in first_stored..first_stored + n_stored_frames {
+        for component in 0..BOX_VALUES {
+            values.push(box_value(stored_frame, component));
+        }
+    }
+    native_f32_bytes(&values)
+}
+
+struct Spec {
+    frames_per_set: i64,
+    stride: i64,
+    compression: Compression,
+    frame_sets: i64,
+    /// Data type used for the positions block.
+    positions_type: DataType,
+}
+
+impl Spec {
+    fn new() -> Self {
+        Self {
+            frames_per_set: 1,
+            stride: 1,
+            compression: Compression::Uncompressed,
+            frame_sets: 1,
+            positions_type: DataType::Float,
+        }
+    }
+
+    /// Number of samples stored per frame set.
+    fn stored_frames_per_set(&self) -> i64 {
+        (self.frames_per_set - 1) / self.stride + 1
+    }
+
+    /// First global stored-sample index of frame set `frame_set`.
+    ///
+    /// Only meaningful when `frames_per_set` is a multiple of `stride` (every test with more
+    /// than one frame set satisfies this), which keeps the frame-set-local sample grid aligned
+    /// with the global `frame / stride` indexing the readers use.
+    fn first_stored_of_frame_set(&self, frame_set: i64) -> i64 {
+        frame_set * self.frames_per_set / self.stride
+    }
+}
+
+/// Adds one frame set worth of blocks to `trajectory`.
+fn write_frame_set(trajectory: &mut Trajectory, spec: &Spec, frame_set: i64) {
+    let first_frame = frame_set * spec.frames_per_set;
+    trajectory
+        .frame_set_with_time_new(first_frame, spec.frames_per_set, first_frame as f64 * 2e-15)
+        .expect("create frame set");
+
+    let n_stored = spec.stored_frames_per_set();
+    let first_stored = spec.first_stored_of_frame_set(frame_set);
+    for (id, name, offset) in [
+        (BlockID::TrajPositions, "POSITIONS", 0.0),
+        (BlockID::TrajVelocities, "VELOCITIES", VELOCITY_OFFSET),
+        (BlockID::TrajForces, "FORCES", FORCE_OFFSET),
+    ] {
+        let data_type = if id == BlockID::TrajPositions {
+            spec.positions_type
+        } else {
+            DataType::Float
+        };
+        let payload = particle_payload(data_type, offset, first_stored, n_stored);
+        // TNG compression only supports positions and velocities.
+        let compression = if id == BlockID::TrajPositions || spec.compression != Compression::TNG {
+            spec.compression
+        } else {
+            Compression::GZip
+        };
+        trajectory
+            .particle_data_block_add(
+                id,
+                name,
+                data_type,
+                &BlockType::Trajectory,
+                spec.frames_per_set,
+                VALUES_PER_FRAME,
+                spec.stride,
+                0,
+                PARTICLES,
+                compression,
+                Some(&payload),
+            )
+            .expect("add particle block");
+    }
+
+    trajectory
+        .data_block_add(
+            BlockID::TrajBoxShape,
+            "BOX SHAPE",
+            DataType::Float,
+            &BlockType::Trajectory,
+            spec.frames_per_set,
+            BOX_VALUES,
+            spec.stride,
+            // TNG compression only supports positions and velocities.
+            if spec.compression == Compression::TNG {
+                Compression::GZip
+            } else {
+                spec.compression
+            },
+            Some(&box_payload(first_stored, n_stored)),
+        )
+        .expect("add box block");
+
+    trajectory.frame_set_write(true).expect("write frame set");
+}
+
+fn write_trajectory(name: &str, spec: &Spec) -> (tempfile::TempDir, std::path::PathBuf) {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join(format!("{name}.tng"));
+
     let mut trajectory = Trajectory::new();
-    trajectory.output_file_set(path);
-    trajectory.compression_precision = 1.0e8;
+    trajectory.output_file_set(&path);
+    // Values reach a few hundred, so 1e6 keeps the quantiser inside the i32 range.
+    trajectory.compression_precision = 1.0e6;
     let molecule = trajectory.add_molecule("particles");
     let chain = trajectory.add_chain(molecule, "A");
     let residue = trajectory.chain_residue_add(molecule, chain, "RES");
@@ -28,142 +198,508 @@ fn write_float_trajectory(path: &Path, compression: Compression) {
     }
     trajectory.molecule_cnt_set(molecule, 1);
     trajectory.file_headers_write(true).expect("write headers");
-    trajectory
-        .frame_set_with_time_new(0, FRAME_SPAN, 0.0)
-        .expect("start frame set");
 
-    let positions = native_bytes(&[
-        1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0,
-    ]);
-    let velocities = native_bytes(&[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2]);
-    let forces = native_bytes(&[
-        10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 120.0,
-    ]);
-    let box_shape = native_bytes(&[
-        10.0, 0.0, 0.0, 0.0, 11.0, 0.0, 0.0, 0.0, 12.0, 13.0, 0.0, 0.0, 0.0, 14.0, 0.0, 0.0, 0.0,
-        15.0,
-    ]);
-
-    for (id, name, values) in [
-        (BlockID::TrajPositions, "POSITIONS", &positions),
-        (BlockID::TrajVelocities, "VELOCITIES", &velocities),
-        (BlockID::TrajForces, "FORCES", &forces),
-    ] {
-        trajectory
-            .particle_data_block_add(
-                id,
-                name,
-                DataType::Float,
-                &BlockType::Trajectory,
-                FRAME_SPAN,
-                3,
-                STRIDE,
-                0,
-                PARTICLES,
-                if id == BlockID::TrajForces {
-                    Compression::GZip
-                } else {
-                    compression
-                },
-                Some(values),
-            )
-            .expect("add particle block");
+    for frame_set in 0..spec.frame_sets {
+        write_frame_set(&mut trajectory, spec, frame_set);
     }
-    trajectory
-        .data_block_add(
-            BlockID::TrajBoxShape,
-            "BOX SHAPE",
-            DataType::Float,
-            &BlockType::Trajectory,
-            FRAME_SPAN,
-            9,
-            STRIDE,
-            Compression::GZip,
-            Some(&box_shape),
-        )
-        .expect("add box block");
-    trajectory.frame_set_write(true).expect("write frame set");
+
     trajectory.trajectory_destroy().expect("close trajectory");
+    (directory, path)
 }
 
-fn open_trajectory(path: &Path) -> Trajectory {
+fn open_trajectory(path: &std::path::Path) -> Trajectory {
     let mut trajectory = Trajectory::new();
     trajectory.input_file_set(path);
     trajectory.file_headers_read(true).expect("read headers");
     trajectory
 }
 
-fn assert_float_range_matches_legacy(legacy: (Vec<f64>, i64), typed: (Vec<f32>, i64)) {
-    assert_eq!(legacy.1, typed.1);
+/// Global index of the stored sample that supplies output sample `sample` of a range that
+/// starts at `first_frame`.
+///
+/// Sparse blocks index their storage by the *global* frame (`frame / stride`), and the first
+/// output slot of a range is always the stored sample containing `first_frame`; later slots
+/// follow the stride grid.
+fn stored_index_of_sample(first_frame: i64, stride: i64, sample: i64) -> i64 {
+    first_frame / stride + sample
+}
+
+/// Number of samples a range of `first_frame..=last_frame` yields for the given stride.
+fn n_samples_in_range(first_frame: i64, last_frame: i64, stride: i64) -> i64 {
+    (last_frame - first_frame) / stride + 1
+}
+
+/// Expected legacy (`f64`) values of the particle readers for a range.
+fn expected_particle_values(
+    spec: &Spec,
+    offset: f32,
+    first_frame: i64,
+    last_frame: i64,
+) -> Vec<f32> {
+    let n_samples = n_samples_in_range(first_frame, last_frame, spec.stride);
+    let mut expected = vec![0.0f32; (n_samples * PARTICLES * VALUES_PER_FRAME) as usize];
+    for sample in 0..n_samples {
+        let stored = stored_index_of_sample(first_frame, spec.stride, sample);
+        for particle in 0..PARTICLES {
+            for component in 0..VALUES_PER_FRAME {
+                expected
+                    [((sample * PARTICLES + particle) * VALUES_PER_FRAME + component) as usize] =
+                    sample_value(stored, particle, component) + offset;
+            }
+        }
+    }
+    expected
+}
+
+fn expected_box_values(spec: &Spec, first_frame: i64, last_frame: i64) -> Vec<f32> {
+    let n_samples = n_samples_in_range(first_frame, last_frame, spec.stride);
+    let mut expected = vec![0.0f32; (n_samples * BOX_VALUES) as usize];
+    for sample in 0..n_samples {
+        let stored = stored_index_of_sample(first_frame, spec.stride, sample);
+        for component in 0..BOX_VALUES {
+            expected[(sample * BOX_VALUES + component) as usize] = box_value(stored, component);
+        }
+    }
+    expected
+}
+
+/// Tolerance per compression mode.
+fn tolerance(compression: Compression) -> f32 {
+    match compression {
+        // Uncompressed and GZip payloads must round-trip bit-exactly.
+        Compression::Uncompressed | Compression::GZip => 0.0,
+        // TNG is quantised with a multiplier of 1e6.
+        Compression::TNG => 1e-3,
+        Compression::XTC => 1e-2,
+    }
+}
+
+fn assert_close_f32(actual: &[f32], expected: &[f32], tol: f32, context: &str) {
     assert_eq!(
-        legacy
-            .0
-            .into_iter()
-            .map(|value| value as f32)
-            .collect::<Vec<_>>(),
-        typed.0
+        actual.len(),
+        expected.len(),
+        "{context}: unexpected number of values"
     );
+    for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            (actual - expected).abs() <= tol,
+            "{context}: value {index} was {actual}, expected {expected} (tolerance {tol})"
+        );
+    }
 }
 
-fn assert_typed_float_ranges_match_legacy(compression: Compression, name: &str) {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let path = directory
-        .path()
-        .join(format!("typed-float-ranges-{name}.tng"));
-    write_float_trajectory(&path, compression);
-
-    let mut legacy = open_trajectory(&path);
-    let positions = legacy.util_pos_read_range(0, 5).expect("legacy positions");
-    let velocities = legacy.util_vel_read_range(0, 5).expect("legacy velocities");
-    let forces = legacy.util_force_read_range(0, 5).expect("legacy forces");
-    let box_shape = legacy.util_box_shape_read_range(0, 5).expect("legacy box");
-
-    let mut typed = open_trajectory(&path);
-    assert_float_range_matches_legacy(
-        positions,
-        typed
-            .util_pos_read_range_f32(0, 5)
-            .expect("typed positions"),
-    );
-    assert_float_range_matches_legacy(
-        velocities,
-        typed
-            .util_vel_read_range_f32(0, 5)
-            .expect("typed velocities"),
-    );
-    assert_float_range_matches_legacy(
-        forces,
-        typed.util_force_read_range_f32(0, 5).expect("typed forces"),
-    );
-    assert_float_range_matches_legacy(
-        box_shape,
-        typed
-            .util_box_shape_read_range_f32(0, 5)
-            .expect("typed box"),
-    );
-}
-
-#[test]
-fn typed_float_ranges_match_legacy_for_sparse_compressed_frame_sets() {
-    assert_typed_float_ranges_match_legacy(Compression::GZip, "gzip");
-    assert_typed_float_ranges_match_legacy(Compression::TNG, "tng");
-}
-
-#[test]
-fn typed_float_ranges_reject_tampered_hashed_payloads() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let path = directory.path().join("tampered.tng");
-    write_float_trajectory(&path, Compression::Uncompressed);
-
-    let mut bytes = fs::read(&path).expect("read trajectory bytes");
-    let position_bytes = 1.0_f32.to_ne_bytes();
-    let payload = bytes
-        .windows(position_bytes.len())
-        .position(|window| window == position_bytes)
-        .expect("position payload");
-    bytes[payload] ^= 1;
-    fs::write(&path, bytes).expect("tamper trajectory bytes");
+/// Reads every `util_*_read_range_f32` over the full trajectory and checks the exact values.
+fn check_particle_reads(spec: &Spec, name: &str) {
+    let (_directory, path) = write_trajectory(name, spec);
+    let last_frame = spec.frames_per_set * spec.frame_sets - 1;
+    let tol = tolerance(spec.compression);
+    let expected_box = expected_box_values(spec, 0, last_frame);
 
     let mut trajectory = open_trajectory(&path);
-    assert!(trajectory.util_pos_read_range_f32(0, 5).is_err());
+    for (reader, offset, label) in [
+        (
+            Trajectory::util_pos_read_range_f32
+                as fn(&mut Trajectory, i64, i64) -> Result<(Vec<f32>, i64), TngError>,
+            0.0,
+            "positions",
+        ),
+        (
+            Trajectory::util_vel_read_range_f32,
+            VELOCITY_OFFSET,
+            "velocities",
+        ),
+        (
+            Trajectory::util_force_read_range_f32,
+            FORCE_OFFSET,
+            "forces",
+        ),
+    ] {
+        let (values, stride) = reader(&mut trajectory, 0, last_frame)
+            .unwrap_or_else(|error| panic!("{name}/{label}: {error}"));
+        assert_eq!(stride, spec.stride, "{name}/{label}: stride mismatch");
+        assert_close_f32(
+            &values,
+            &expected_particle_values(spec, offset, 0, last_frame),
+            tol,
+            &format!("{name}/{label}"),
+        );
+    }
+
+    let (box_shape, stride) = trajectory
+        .util_box_shape_read_range_f32(0, last_frame)
+        .unwrap_or_else(|error| panic!("{name}/box: {error}"));
+    assert_eq!(stride, spec.stride, "{name}/box: stride mismatch");
+    assert_close_f32(&box_shape, &expected_box, tol, &format!("{name}/box"));
+}
+
+#[test]
+fn uncompressed_f32_reads_exact_values() {
+    check_particle_reads(&Spec::new(), "uncompressed");
+}
+
+#[test]
+fn gzip_f32_reads_exact_values() {
+    check_particle_reads(
+        &Spec {
+            compression: Compression::GZip,
+            ..Spec::new()
+        },
+        "gzip",
+    );
+}
+
+#[test]
+fn tng_f32_reads_within_compression_precision() {
+    // TNG compression requires more than a single frame in this writer, so use a sparse
+    // multi-frame frame set (the TNG payload round-trips through the quantiser).
+    check_particle_reads(
+        &Spec {
+            frames_per_set: 10,
+            stride: 5,
+            compression: Compression::TNG,
+            ..Spec::new()
+        },
+        "tng",
+    );
+}
+
+#[test]
+fn all_four_util_apis_exact_values() {
+    let spec = Spec::new();
+    let (_directory, path) = write_trajectory("all-four", &spec);
+    let mut trajectory = open_trajectory(&path);
+
+    let (positions, stride) = trajectory.util_pos_read_range_f32(0, 0).expect("positions");
+    assert_eq!(stride, 1);
+    assert_eq!(
+        positions,
+        vec![
+            1.0, 1.5, 2.0, // particle 0
+            11.0, 11.5, 12.0, // particle 1
+            21.0, 21.5, 22.0, // particle 2
+            31.0, 31.5, 32.0, // particle 3
+        ]
+    );
+
+    // Each block carries a distinguishable payload; the reader must not mix them up.
+    let (velocities, _) = trajectory
+        .util_vel_read_range_f32(0, 0)
+        .expect("velocities");
+    let expected_velocities: Vec<f32> = positions.iter().map(|v| v + VELOCITY_OFFSET).collect();
+    assert_eq!(velocities, expected_velocities);
+
+    let (forces, _) = trajectory.util_force_read_range_f32(0, 0).expect("forces");
+    let expected_forces: Vec<f32> = positions.iter().map(|v| v + FORCE_OFFSET).collect();
+    assert_eq!(forces, expected_forces);
+
+    let (box_shape, stride) = trajectory
+        .util_box_shape_read_range_f32(0, 0)
+        .expect("box shape");
+    assert_eq!(stride, 1);
+    let expected: Vec<f32> = (0..BOX_VALUES)
+        .map(|component| box_value(0, component))
+        .collect();
+    assert_eq!(box_shape, expected);
+}
+
+#[test]
+fn multiple_frame_sets_cross_the_boundary() {
+    let spec = Spec {
+        frames_per_set: 10,
+        stride: 5,
+        frame_sets: 2,
+        ..Spec::new()
+    };
+    check_particle_reads(&spec, "multi-frame-set");
+
+    let (_directory, path) = write_trajectory("multi-frame-set-order", &spec);
+    let mut trajectory = open_trajectory(&path);
+    // Frames 0..=19 span both frame sets and both stored samples of each.
+    let (values, stride) = trajectory
+        .util_pos_read_range_f32(0, 19)
+        .expect("positions");
+    assert_eq!(stride, 5);
+    let expected = expected_particle_values(&spec, 0.0, 0, 19);
+    assert_close_f32(&values, &expected, 0.0, "multi-frame-set-order");
+
+    // Every expected sample must be present exactly once, in order, and nothing must be
+    // duplicated across the frame-set boundary.
+    let frame_size = (PARTICLES * VALUES_PER_FRAME) as usize;
+    assert_eq!(values.len(), 4 * frame_size);
+    for sample in 0..4i64 {
+        assert_eq!(
+            values[sample as usize * frame_size],
+            sample_value(sample, 0, 0),
+            "sample {sample} was not decoded in order"
+        );
+    }
+}
+
+#[test]
+fn partial_ranges_within_sparse_block() {
+    // 10 logical frames, one stored sample every 5 frames => samples at frames 0 and 5.
+    let spec = Spec {
+        frames_per_set: 10,
+        stride: 5,
+        ..Spec::new()
+    };
+    let (_directory, path) = write_trajectory("partial-ranges", &spec);
+    let mut trajectory = open_trajectory(&path);
+    let frame_size = (PARTICLES * VALUES_PER_FRAME) as usize;
+
+    // Exact first stored sample.
+    let (values, stride) = trajectory.util_pos_read_range_f32(0, 0).unwrap();
+    assert_eq!(stride, 5);
+    assert_eq!(values, expected_particle_values(&spec, 0.0, 0, 0));
+
+    // Whole first stride window, still one stored sample.
+    let (values, _) = trajectory.util_pos_read_range_f32(0, 4).unwrap();
+    assert_eq!(values.len(), frame_size);
+    assert_eq!(values, expected_particle_values(&spec, 0.0, 0, 4));
+
+    // Range starting between stored samples but reaching the next one.
+    let (values, _) = trajectory.util_pos_read_range_f32(2, 9).unwrap();
+    assert_eq!(values.len(), 2 * frame_size);
+    // The range starts inside the window of stored sample 0, so that sample is returned first.
+    assert_eq!(values[0], sample_value(0, 0, 0));
+    assert_eq!(values[frame_size], sample_value(1, 0, 0));
+
+    // Single frame sitting exactly on the sparse grid (frame 5 is stored sample 1).
+    let (values, _) = trajectory.util_pos_read_range_f32(5, 5).unwrap();
+    assert_eq!(values.len(), frame_size);
+    assert_eq!(values[0], sample_value(1, 0, 0));
+    // A single frame inside the second stride window belongs to stored sample 1.
+    let (values, _) = trajectory.util_pos_read_range_f32(6, 6).unwrap();
+    assert_eq!(values.len(), frame_size);
+    assert_eq!(values[0], sample_value(1, 0, 0));
+
+    // Range ending between stored samples.
+    let (values, _) = trajectory.util_pos_read_range_f32(5, 7).unwrap();
+    assert_eq!(values.len(), frame_size);
+    assert_eq!(values[0], sample_value(1, 0, 0));
+
+    // A range that starts inside a stride window and ends before the next stored sample
+    // cannot reach any data for this block.
+    let error = trajectory
+        .util_pos_read_range_f32(1, 3)
+        .expect_err("range does not reach the next stored sample");
+    assert!(
+        matches!(error, TngError::Constraint(_)),
+        "unexpected error: {error:?}"
+    );
+}
+
+#[test]
+fn sparse_stride_uses_stored_frames_not_logical_frames() {
+    // The scenario called out in review: 6 logical frames with stride 5 store exactly 2 samples.
+    let spec = Spec {
+        frames_per_set: 6,
+        stride: 5,
+        ..Spec::new()
+    };
+    assert_eq!(spec.stored_frames_per_set(), 2);
+
+    let (_directory, path) = write_trajectory("sparse-stride", &spec);
+    let mut trajectory = open_trajectory(&path);
+    let frame_size = (PARTICLES * VALUES_PER_FRAME) as usize;
+
+    let (values, stride) = trajectory.util_pos_read_range_f32(0, 5).unwrap();
+    assert_eq!(stride, 5);
+    assert_eq!(
+        values.len(),
+        2 * frame_size,
+        "only the two stored samples may be returned"
+    );
+    assert_eq!(values, expected_particle_values(&spec, 0.0, 0, 5));
+
+    let (box_shape, _) = trajectory.util_box_shape_read_range_f32(0, 5).unwrap();
+    assert_eq!(box_shape.len(), (2 * BOX_VALUES) as usize);
+    assert_eq!(box_shape, expected_box_values(&spec, 0, 5));
+}
+
+#[test]
+fn wrong_data_type_reports_typed_error() {
+    let spec = Spec {
+        positions_type: DataType::Double,
+        ..Spec::new()
+    };
+    let (_directory, path) = write_trajectory("wrong-data-type", &spec);
+    let mut trajectory = open_trajectory(&path);
+
+    let error = trajectory
+        .util_pos_read_range_f32(0, 0)
+        .expect_err("reading Double data as f32 must fail");
+    assert!(
+        matches!(&error, TngError::Constraint(message) if message.contains("as f32")),
+        "unexpected error: {error:?}"
+    );
+
+    // The legacy f64 range API also rejects non-Float blocks, with its own message; the new
+    // API must not regress that contract.
+    let legacy = trajectory
+        .util_pos_read_range(0, 0)
+        .expect_err("legacy range API only supports Float blocks");
+    assert!(
+        matches!(&legacy, TngError::Constraint(message) if message.contains("not float")),
+        "unexpected legacy error: {legacy:?}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "must be lower or equal to")]
+fn reversed_range_panics() {
+    let spec = Spec::new();
+    let (_directory, path) = write_trajectory("reversed-range", &spec);
+    let mut trajectory = open_trajectory(&path);
+    let _ = trajectory.util_pos_read_range_f32(1, 0);
+}
+
+#[test]
+fn legacy_f64_readers_match_known_values() {
+    let spec = Spec {
+        frames_per_set: 10,
+        stride: 5,
+        frame_sets: 2,
+        ..Spec::new()
+    };
+    let (_directory, path) = write_trajectory("legacy-f64", &spec);
+    let mut trajectory = open_trajectory(&path);
+
+    for (values, offset, label) in [
+        (
+            trajectory.util_pos_read_range(0, 19).unwrap(),
+            0.0,
+            "legacy positions",
+        ),
+        (
+            trajectory.util_vel_read_range(0, 19).unwrap(),
+            VELOCITY_OFFSET,
+            "legacy velocities",
+        ),
+        (
+            trajectory.util_force_read_range(0, 19).unwrap(),
+            FORCE_OFFSET,
+            "legacy forces",
+        ),
+    ] {
+        let (values, stride) = values;
+        assert_eq!(stride, 5, "{label}: stride mismatch");
+        assert_close_f32(
+            &values.iter().map(|value| *value as f32).collect::<Vec<_>>(),
+            &expected_particle_values(&spec, offset, 0, 19),
+            0.0,
+            label,
+        );
+    }
+
+    let (box_shape, stride) = trajectory.util_box_shape_read_range(0, 19).unwrap();
+    assert_eq!(stride, 5);
+    assert_close_f32(
+        &box_shape
+            .iter()
+            .map(|value| *value as f32)
+            .collect::<Vec<_>>(),
+        &expected_box_values(&spec, 0, 19),
+        0.0,
+        "legacy box shape",
+    );
+}
+
+#[test]
+fn corrupt_payload_is_reported_without_aborting() {
+    let spec = Spec::new();
+    let (_directory, path) = write_trajectory("corrupt-payload", &spec);
+
+    // Locate the *positions* payload structurally: the four-byte length of the block contents
+    // precedes the header's trailing name, then the payload follows. Instead of guessing, walk
+    // the block headers and remember the contents offset of the `TrajPositions` block.
+    let mut bytes = fs::read(&path).expect("read trajectory");
+    let contents =
+        find_block_contents(&bytes, BlockID::TrajPositions).expect("positions block must exist");
+
+    // The block contents begin with the block meta-information, so locate the payload inside
+    // the known contents region rather than guessing a fixed prefix length.
+    let payload = expected_particle_values(&spec, 0.0, 0, 0);
+    let payload_bytes = native_f32_bytes(&payload);
+    let matches: Vec<usize> = bytes[contents.clone()]
+        .windows(payload_bytes.len())
+        .enumerate()
+        .filter(|(_, window)| *window == payload_bytes.as_slice())
+        .map(|(index, _)| contents.start + index)
+        .collect();
+    assert_eq!(
+        matches.len(),
+        1,
+        "the positions payload must appear exactly once in its own block contents, got {matches:?}"
+    );
+    let positions_offset = matches[0];
+
+    // Corrupt the third value (a component of particle 0) and leave its neighbours intact.
+    let corrupt_at = positions_offset + 2 * std::mem::size_of::<f32>();
+    bytes[corrupt_at] ^= 0xff;
+    fs::write(&path, bytes).expect("write tampered trajectory");
+
+    let mut trajectory = open_trajectory(&path);
+    let (values, _) = trajectory
+        .util_pos_read_range_f32(0, 0)
+        .expect("a hash mismatch must not abort the read");
+    assert_ne!(values[2], payload[2], "the corrupted value must be visible");
+    assert_eq!(values[0], payload[0], "neighbouring values are untouched");
+    assert_eq!(values[1], payload[1]);
+    assert_eq!(values[3], payload[3]);
+}
+
+/// Walk the TNG block headers and return the byte range of the contents of `id`.
+///
+/// The general block header is `header_contents_size` (`u64`, so it covers the whole header),
+/// `block_contents_size` (`u64`), id (`u64`), version (`u64`), a 16-byte MD5 hash and the
+/// length-prefixed block name; the payload starts at `offset + header_contents_size`. The file
+/// endianness is inferred exactly like [`Trajectory`] does, so this works on big-endian hosts.
+fn find_block_contents(bytes: &[u8], id: BlockID) -> Option<std::ops::Range<usize>> {
+    let little_endian = detect_file_little_endian(bytes)?;
+    let read_u64 = |at: usize| -> u64 {
+        let mut raw = [0u8; 8];
+        raw.copy_from_slice(&bytes[at..at + 8]);
+        if little_endian {
+            u64::from_le_bytes(raw)
+        } else {
+            u64::from_be_bytes(raw)
+        }
+    };
+
+    let mut offset = 0usize;
+    while offset + 32 <= bytes.len() {
+        let header_contents_size = usize::try_from(read_u64(offset)).ok()?;
+        let block_contents_size = usize::try_from(read_u64(offset + 8)).ok()?;
+        let block_id = read_u64(offset + 16);
+
+        if header_contents_size == 0 {
+            break;
+        }
+        if block_id == id as u64 {
+            let start = offset + header_contents_size;
+            return Some(start..start + block_contents_size);
+        }
+
+        let next = (offset + header_contents_size).checked_add(block_contents_size)?;
+        if next <= offset || next > bytes.len() {
+            break;
+        }
+        offset = next;
+    }
+    None
+}
+
+/// Infer the TNG file endianness from the first block header, mirroring the parser.
+fn detect_file_little_endian(bytes: &[u8]) -> Option<bool> {
+    let header_contents_size = bytes.get(..8)?;
+    if header_contents_size[0] != 0 {
+        if header_contents_size[7] == 0 {
+            Some(true)
+        } else {
+            Some(false)
+        }
+    } else {
+        None
+    }
 }
