@@ -7,8 +7,8 @@ use crate::{
 use std::path::Path;
 use zerocopy::IntoBytes;
 
-const NATOMS: usize = 100_000;
-const NFRAMES: usize = 20;
+pub const NATOMS: usize = 100_000;
+pub const NFRAMES: usize = 20;
 const CHUNKY: usize = 10;
 const SCALE: f64 = 0.5;
 const PRECISION: f64 = 1e-8;
@@ -83,8 +83,8 @@ pub fn bench_write(path: &Path, positions: &[f64], velocities: &[f64]) -> Result
 
         traj.frame_set_with_time_new(first_frame, frames_in_chunk as i64, time)?;
 
-        let pos_bytes = raw_f64_bytes(&positions[start..end]);
-        traj.particle_data_block_add_owned(
+        let pos_bytes = positions[start..end].as_bytes();
+        traj.particle_data_block_add(
             BlockID::TrajPositions,
             "POSITIONS",
             DataType::Double,
@@ -95,11 +95,11 @@ pub fn bench_write(path: &Path, positions: &[f64], velocities: &[f64]) -> Result
             0,
             NATOMS as i64,
             Compression::TNG,
-            pos_bytes,
+            Some(pos_bytes),
         )?;
 
-        let vel_bytes = raw_f64_bytes(&velocities[start..end]);
-        traj.particle_data_block_add_owned(
+        let vel_bytes = velocities[start..end].as_bytes();
+        traj.particle_data_block_add(
             BlockID::TrajVelocities,
             "VELOCITIES",
             DataType::Double,
@@ -110,7 +110,7 @@ pub fn bench_write(path: &Path, positions: &[f64], velocities: &[f64]) -> Result
             0,
             NATOMS as i64,
             Compression::TNG,
-            vel_bytes,
+            Some(vel_bytes),
         )?;
 
         traj.frame_set_write(false)?;
@@ -118,11 +118,6 @@ pub fn bench_write(path: &Path, positions: &[f64], velocities: &[f64]) -> Result
 
     traj.trajectory_destroy()?;
     Ok(std::fs::metadata(path)?.len())
-}
-
-fn raw_f64_bytes(values: &[f64]) -> Vec<u8> {
-    // Match the C benchmark's malloc + memcpy chunk conversion instead of rebuilding bytes value by value.
-    values.as_bytes().to_vec()
 }
 
 // --- data generation helpers ---
