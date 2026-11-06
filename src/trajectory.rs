@@ -1822,19 +1822,15 @@ impl Trajectory {
                     .position(|block| block.block_id == id)
                     .map(DataBlockIndex::NonTrajectory)
             }
-        } else if is_traj_block {
-            if let Some(index) = frame_set
-                .tr_data
-                .iter()
-                .position(|block| block.block_id == id)
+        } else {
+            if is_traj_block
+                && let Some(index) = frame_set
+                    .tr_data
+                    .iter()
+                    .position(|block| block.block_id == id)
             {
                 return Some(DataBlockIndex::TrajectoryFrameSet(index));
             }
-            self.non_tr_data
-                .iter()
-                .position(|block| block.block_id == id)
-                .map(DataBlockIndex::NonTrajectory)
-        } else {
             self.non_tr_data
                 .iter()
                 .position(|block| block.block_id == id)
