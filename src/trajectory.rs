@@ -1502,11 +1502,11 @@ impl Trajectory {
 
             // Read the chains of the molecule
             for chain_idx in 0..n_chains {
-                let mut chain = Chain::default();
-
-                // Link back to parent molecule index
-                chain.parent_molecule_idx = mol_idx as usize;
-                chain.name = String::new();
+                let mut chain = Chain {
+                    // Link back to parent molecule index
+                    parent_molecule_idx: mol_idx as usize,
+                    ..Default::default()
+                };
 
                 let n_chain_residues = chain.read_data(self, hasher.as_mut());
 
@@ -1518,12 +1518,12 @@ impl Trajectory {
                 // Read the residues of the chain
                 for local_idx in chain.residues.clone() {
                     // let residue = &mut molecule.residues[local_idx as usize];
-                    let mut residue = Residue::default();
-
-                    residue.parent_molecule_idx = mol_idx as usize;
-                    // Link back to parent chain index
-                    residue.chain_index = Some(chain_idx as usize);
-                    residue.name = String::new();
+                    let mut residue = Residue {
+                        parent_molecule_idx: mol_idx as usize,
+                        // Link back to parent chain index
+                        chain_index: Some(chain_idx as usize),
+                        ..Default::default()
+                    };
 
                     let n_residue_atoms = residue.read_data(self, hasher.as_mut());
 
@@ -1533,12 +1533,12 @@ impl Trajectory {
 
                     // Read the atoms of the residue
                     for _ in 0..n_residue_atoms {
-                        let mut atom = Atom::default();
-
-                        // Link back to parent residue index
-                        residue.chain_index = Some(chain_idx as usize);
-                        atom.parent_molecule_idx = mol_idx as usize;
-                        atom.residue_index = Some(local_idx);
+                        let mut atom = Atom {
+                            parent_molecule_idx: mol_idx as usize,
+                            // Link back to parent residue index
+                            residue_index: Some(local_idx),
+                            ..Default::default()
+                        };
 
                         atom.read_data(self, hasher.as_mut());
 
@@ -1566,9 +1566,11 @@ impl Trajectory {
                         ..atom_idx + usize::try_from(n_residue_atoms).expect("usize from u64");
 
                     for _ in 0..n_residue_atoms {
-                        let mut atom = Atom::default();
-                        atom.parent_molecule_idx = mol_idx as usize;
-                        atom.residue_index = Some(residue_index);
+                        let mut atom = Atom {
+                            parent_molecule_idx: mol_idx as usize,
+                            residue_index: Some(residue_index),
+                            ..Default::default()
+                        };
 
                         atom.read_data(self, hasher.as_mut());
 
@@ -1583,9 +1585,11 @@ impl Trajectory {
             // If no chains and no residues, read atoms directly:
             if n_chains == 0 && n_residues == 0 {
                 for _ in 0..n_atoms {
-                    let mut atom = Atom::default();
-                    atom.parent_molecule_idx = mol_idx as usize;
-                    atom.residue_index = None;
+                    let mut atom = Atom {
+                        parent_molecule_idx: mol_idx as usize,
+                        residue_index: None,
+                        ..Default::default()
+                    };
                     atom.read_data(self, hasher.as_mut());
                     molecule.atoms.push(atom);
                 }
@@ -1600,19 +1604,20 @@ impl Trajectory {
             );
 
             for _ in 0..n_bonds {
-                let mut bond = Bond::default();
-                bond.from_atom_id = utils::read_i64(
-                    inp_file,
-                    self.endianness64,
-                    self.input_swap64,
-                    hasher.as_mut(),
-                );
-                bond.to_atom_id = utils::read_i64(
-                    inp_file,
-                    self.endianness64,
-                    self.input_swap64,
-                    hasher.as_mut(),
-                );
+                let bond = Bond {
+                    from_atom_id: utils::read_i64(
+                        inp_file,
+                        self.endianness64,
+                        self.input_swap64,
+                        hasher.as_mut(),
+                    ),
+                    to_atom_id: utils::read_i64(
+                        inp_file,
+                        self.endianness64,
+                        self.input_swap64,
+                        hasher.as_mut(),
+                    ),
+                };
                 molecule.bonds.push(bond);
             }
 
@@ -7041,13 +7046,14 @@ impl Trajectory {
 
         let insert_pos = mol.chains[chain_idx].residues.end;
 
-        let mut residue = Residue::default();
-        residue.parent_molecule_idx = molecule_idx;
         let length = name.floor_char_boundary(MAX_STR_LEN - 1);
-        residue.name = name[..length].to_string();
-        residue.chain_index = Some(chain_idx);
-        residue.id = id;
-        residue.atoms = mol.atoms.len()..mol.atoms.len();
+        let residue = Residue {
+            parent_molecule_idx: molecule_idx,
+            name: name[..length].to_string(),
+            chain_index: Some(chain_idx),
+            id,
+            atoms: mol.atoms.len()..mol.atoms.len(),
+        };
 
         mol.residues.insert(insert_pos, residue);
 
@@ -7106,14 +7112,15 @@ impl Trajectory {
             mol.residues[residue_idx].atoms = mol.atoms.len()..mol.atoms.len();
         }
 
-        let mut atom = Atom::default();
-        atom.parent_molecule_idx = molecule_idx;
-        let len = name.floor_char_boundary(MAX_STR_LEN - 1);
-        atom.name = name[..len].to_string();
-        let len = atom_type.floor_char_boundary(MAX_STR_LEN - 1);
-        atom.atom_type = atom_type[..len].to_string();
-        atom.residue_index = Some(residue_idx);
-        atom.id = id;
+        let name_len = name.floor_char_boundary(MAX_STR_LEN - 1);
+        let type_len = atom_type.floor_char_boundary(MAX_STR_LEN - 1);
+        let atom = Atom {
+            parent_molecule_idx: molecule_idx,
+            name: name[..name_len].to_string(),
+            atom_type: atom_type[..type_len].to_string(),
+            residue_index: Some(residue_idx),
+            id,
+        };
 
         let idx = mol.atoms.len();
         mol.atoms.push(atom);
@@ -7132,9 +7139,10 @@ impl Trajectory {
         to_atom_id: i64,
     ) -> usize {
         let mol = &mut self.molecules[molecule_idx];
-        let mut bond = Bond::default();
-        bond.from_atom_id = from_atom_id;
-        bond.to_atom_id = to_atom_id;
+        let bond = Bond {
+            from_atom_id,
+            to_atom_id,
+        };
         let idx = mol.bonds.len();
         mol.bonds.push(bond);
         idx
