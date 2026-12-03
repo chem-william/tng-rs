@@ -5550,8 +5550,7 @@ impl Trajectory {
 
     /// C API: `tng_frame_set_write`.
     ///
-    /// Write one frame set, including mapping and related data blocks to [`self.output_file`]
-    /// of [`Self`]
+    /// Write one frame set, including mapping and related data blocks, to [`Self::output_file`].
     ///
     /// # Panics
     ///
