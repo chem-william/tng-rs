@@ -8967,7 +8967,7 @@ impl Trajectory {
             if frame_nr > last_frame {
                 self.frame_set_write(USE_HASH)?;
                 if last_frame + self.frame_set_n_frames < frame_nr {
-                    last_frame = frame_nr + 1;
+                    last_frame = frame_nr - 1;
                 }
                 self.frame_set_new(last_frame + 1, self.frame_set_n_frames)?;
             }
