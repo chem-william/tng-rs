@@ -7197,7 +7197,7 @@ impl Trajectory {
     ) {
         let mut stride_length = stride_length;
         if stride_length <= 0 {
-            stride_length = 0;
+            stride_length = 1;
         }
 
         let found_block = if is_particle_data {
