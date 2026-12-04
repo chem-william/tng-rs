@@ -7743,7 +7743,7 @@ impl Trajectory {
     ///
     /// Get the name of the program used when last modifying the trajectory.
     pub fn last_program_name_get(&self, max_len: usize) -> Result<&str, TngError> {
-        Self::validate_get_name_len(&self.last_program_name, "first user name", max_len)
+        Self::validate_get_name_len(&self.last_program_name, "last program name", max_len)
     }
 
     /// C API: `tng_last_program_name_set`.
@@ -7806,7 +7806,7 @@ impl Trajectory {
     ///
     /// Get the name of the computer used when last modifying the trajectory.
     pub fn last_computer_name_get(&self, max_len: usize) -> Result<&str, TngError> {
-        Self::validate_get_name_len(&self.last_computer_name, "first user name", max_len)
+        Self::validate_get_name_len(&self.last_computer_name, "last computer name", max_len)
     }
 
     /// C API: `tng_last_computer_name_set`.
