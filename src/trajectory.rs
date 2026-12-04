@@ -2989,17 +2989,17 @@ impl Trajectory {
     /// # Errors
     ///
     /// This function will return an error if .
-    #[expect(clippy::too_many_arguments)]
     fn tng_compress(
-        &self,
-        compress_algo_pos: &mut Vec<i32>,
-        compress_algo_vel: &mut Vec<i32>,
+        &mut self,
         block: &GenBlock,
         n_frames: i64,
         n_particles: i64,
         data_type: DataType,
         data: &[u8],
     ) -> Result<Option<Vec<u8>>, TngError> {
+        // Like C, update the stored algorithms in place, so no return path can lose them.
+        let compress_algo_pos = &mut self.compress_algo_pos;
+        let compress_algo_vel = &mut self.compress_algo_vel;
         let dest;
 
         let algo_find_n_frames;
@@ -3696,12 +3696,7 @@ impl Trajectory {
                     cloned_data.codec_id = Compression::Uncompressed;
                 }
                 Compression::TNG => {
-                    // to avoid overlapping borrows, we mem::take and put them back afterwards
-                    let mut compress_algo_pos = std::mem::take(&mut self.compress_algo_pos);
-                    let mut compress_algo_vel = std::mem::take(&mut self.compress_algo_vel);
                     if let Ok(compressed) = self.tng_compress(
-                        &mut compress_algo_pos,
-                        &mut compress_algo_vel,
                         block,
                         frame_step,
                         n_particles,
@@ -3741,8 +3736,6 @@ impl Trajectory {
                         )?;
                         return Ok(());
                     }
-                    self.compress_algo_pos = compress_algo_pos;
-                    self.compress_algo_vel = compress_algo_vel;
                 }
                 Compression::GZip => {
                     if let Ok(compressed) = Self::gzip_compress(&contents, contents.len()) {
@@ -9660,6 +9653,37 @@ mod tests {
             data.values.as_deref(),
             Some(f64_bytes(&box_shape).as_slice())
         );
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn failed_tng_compression_keeps_stored_algorithms() {
+        let (mut traj, path) = two_particle_trajectory("tng_rs_failed_tng_compression.tng");
+        traj.compress_algo_pos = vec![1, 2, 3, 4];
+        traj.compress_algo_vel = vec![5, 6, 7, 8];
+        traj.frame_set_new(0, 1).unwrap();
+        // TNG compression only handles positions and velocities, so compressing forces
+        // fails and the block is written uncompressed instead.
+        let forces = f64_bytes(&[1.0; 6]);
+        traj.particle_data_block_add(
+            BlockID::TrajForces,
+            "FORCES",
+            DataType::Double,
+            &BlockType::Trajectory,
+            1,
+            3,
+            1,
+            0,
+            2,
+            Compression::TNG,
+            Some(&forces),
+        )
+        .unwrap();
+        traj.frame_set_write(false).unwrap();
+
+        assert_eq!(traj.compress_algo_pos, [1, 2, 3, 4]);
+        assert_eq!(traj.compress_algo_vel, [5, 6, 7, 8]);
 
         let _ = std::fs::remove_file(path);
     }
