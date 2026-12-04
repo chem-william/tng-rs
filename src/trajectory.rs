@@ -8966,8 +8966,9 @@ impl Trajectory {
                 - 1;
             if frame_nr > last_frame {
                 self.frame_set_write(USE_HASH)?;
+                // Start the new frame set at `frame_nr` itself
                 if last_frame + self.frame_set_n_frames < frame_nr {
-                    last_frame = frame_nr + 1;
+                    last_frame = frame_nr - 1;
                 }
                 self.frame_set_new(last_frame + 1, self.frame_set_n_frames)?;
             }
@@ -9653,6 +9654,36 @@ mod tests {
             data.values.as_deref(),
             Some(f64_bytes(&box_shape).as_slice())
         );
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn util_generic_double_write_far_frame_starts_frame_set_at_it() {
+        let (mut traj, path) = two_particle_trajectory("tng_rs_generic_double_write_far_frame.tng");
+        traj.frame_set_n_frames = 4;
+        let mut first: Vec<f64> = (0..6).map(f64::from).collect();
+        let mut far: Vec<f64> = (10..16).map(f64::from).collect();
+        traj.util_vel_with_time_double_write(0, 0.0, &mut first)
+            .unwrap();
+        // Frame 10 lies past the next frame set (frames 4-7), so like C the new frame set
+        // starts at frame 10 itself.
+        traj.util_vel_with_time_double_write(10, 0.0, &mut far)
+            .unwrap();
+        assert_eq!(traj.current_trajectory_frame_set.first_frame, 10);
+        assert_eq!(traj.current_trajectory_frame_set.n_unwritten_frames, 1);
+        traj.util_trajectory_close().unwrap();
+
+        let mut traj = Trajectory::new();
+        traj.util_trajectory_open(&path, 'r').unwrap();
+        let (velocities, ..) = traj
+            .gen_data_vector_interval_get_as::<f64>(BlockID::TrajVelocities, true, 10, 10, USE_HASH)
+            .unwrap();
+        // TNG compression keeps the values to within the default precision of 0.001.
+        assert_eq!(velocities.len(), far.len());
+        for (read, written) in velocities.iter().zip(&far) {
+            assert!((read - written).abs() < 1e-3, "{read} != {written}");
+        }
 
         let _ = std::fs::remove_file(path);
     }
