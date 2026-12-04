@@ -402,91 +402,64 @@ impl Coder {
         self.stat_numval += 1;
         false
     }
+}
 
-    pub(crate) fn determine_best_coding_triple(
-        &mut self,
-        input: &mut [i32],
-        length: &mut usize,
-        coding_parameter: &mut i32,
-        _n_atoms: usize,
-    ) -> bool {
-        let n = *length;
-        let ntriplets = n / 3;
+/// Find the triplet coding parameter giving the smallest output for the first `length` values
+/// of `input`.
+pub(crate) fn determine_best_coding_triple(input: &[i32], length: usize) -> Option<(i32, usize)> {
+    let ntriplets = length / 3;
 
-        // Single pass: compute triplet_max and global intmax together
-        let mut intmax: u32 = 0;
-        let mut triplet_max: Vec<u32> = Vec::with_capacity(ntriplets);
-        for i in 0..ntriplets {
-            let a = positive_int(input[i * 3]);
-            let b = positive_int(input[i * 3 + 1]);
-            let c = positive_int(input[i * 3 + 2]);
-            let tmax = a.max(b).max(c);
-            if tmax > intmax {
-                intmax = tmax;
-            }
-            triplet_max.push(tmax);
+    // Single pass: compute triplet_max and global intmax together
+    let mut intmax: u32 = 0;
+    let mut triplet_max: Vec<u32> = Vec::with_capacity(ntriplets);
+    for i in 0..ntriplets {
+        let a = positive_int(input[i * 3]);
+        let b = positive_int(input[i * 3 + 1]);
+        let c = positive_int(input[i * 3 + 2]);
+        let tmax = a.max(b).max(c);
+        if tmax > intmax {
+            intmax = tmax;
         }
-
-        let mut new_parameter = -1;
-        let mut best_length = 0;
-
-        for bits in 1..20i32 {
-            let packed = estimate_triplet_size(intmax, &triplet_max, bits);
-            if let Some(packed) = packed
-                && packed > 0
-                && (new_parameter == -1 || packed < best_length)
-            {
-                new_parameter = bits;
-                best_length = packed;
-            }
-        }
-
-        if new_parameter == -1 {
-            true
-        } else {
-            *coding_parameter = new_parameter;
-            *length = best_length;
-            false
-        }
+        triplet_max.push(tmax);
     }
 
-    pub(crate) fn determine_best_coding_stop_bits(
-        &mut self,
-        input: &mut [i32],
-        length: &mut usize,
-        coding_parameter: &mut i32,
-        _n_atoms: usize,
-    ) -> bool {
-        let n = *length;
-        // Precompute bit-widths of positive_int values (1 byte each, cache-friendly)
-        let bitwidths: Vec<u8> = input[..n]
-            .iter()
-            .map(|&v| (32 - positive_int(v).leading_zeros()) as u8)
-            .collect();
-
-        let mut new_parameter = -1;
-        let mut best_length = 0;
-        for bits in 1..20 {
-            let lut = build_stopbit_lut(bits);
-            let mut total_bits: usize = 0;
-            for &bw in &bitwidths {
-                total_bits += lut[bw as usize] as usize;
-            }
-            let packed = total_bits.div_ceil(8);
-            if packed > 0 && (new_parameter == -1 || packed < best_length) {
-                new_parameter = bits;
-                best_length = packed;
-            }
-        }
-
-        if new_parameter == -1 {
-            true
-        } else {
-            *coding_parameter = new_parameter;
-            *length = best_length;
-            false
+    let mut best: Option<(i32, usize)> = None;
+    for bits in 1..20i32 {
+        if let Some(packed) = estimate_triplet_size(intmax, &triplet_max, bits)
+            && packed > 0
+            && best.is_none_or(|(_, best_length)| packed < best_length)
+        {
+            best = Some((bits, packed));
         }
     }
+    best
+}
+
+/// Find the stop-bit coding parameter giving the smallest output for the first `length` values
+/// of `input`.
+pub(crate) fn determine_best_coding_stop_bits(
+    input: &[i32],
+    length: usize,
+) -> Option<(i32, usize)> {
+    // Precompute bit-widths of positive_int values (1 byte each, cache-friendly)
+    let bitwidths: Vec<u8> = input[..length]
+        .iter()
+        .map(|&v| (32 - positive_int(v).leading_zeros()) as u8)
+        .collect();
+
+    let mut best: Option<(i32, usize)> = None;
+    for bits in 1..20 {
+        let lut = build_stopbit_lut(bits);
+        let mut total_bits: usize = 0;
+        for &bw in &bitwidths {
+            total_bits += lut[bw as usize] as usize;
+        }
+        let packed = total_bits.div_ceil(8);
+        if packed > 0 && best.is_none_or(|(_, best_length)| packed < best_length) {
+            best = Some((bits, packed));
+        }
+    }
+    best
 }
 
 /// Compute stop-bit bits needed for a value with `bw` significant bits at a given `coding_parameter`.
@@ -528,7 +501,7 @@ fn estimate_stopbit_size(positive_vals: &[u32], coding_parameter: i32) -> usize 
 }
 
 /// Estimate the output size in bytes of triplet encoding without actually encoding.
-/// Returns None if encoding would fail (value exceeds `max_base`).
+/// Returns `None` if encoding would fail (value exceeds `max_base`).
 fn estimate_triplet_size(intmax: u32, triplet_max: &[u32], coding_parameter: i32) -> Option<usize> {
     let cp = coding_parameter as u32;
     let mut max_base: u32 = 1u32.checked_shl(cp)?;
