@@ -1798,6 +1798,22 @@ impl Trajectory {
         }
     }
 
+    /// Mutable access to a data block by ID, so writes reach the stored block.
+    fn data_block_mut(&mut self, id: BlockID, is_particle_data: bool) -> Option<&mut Data> {
+        match self.data_block_index(id, is_particle_data)? {
+            DataBlockIndex::TrajectoryFrameSet(index) => Some(if is_particle_data {
+                &mut self.current_trajectory_frame_set.tr_particle_data[index]
+            } else {
+                &mut self.current_trajectory_frame_set.tr_data[index]
+            }),
+            DataBlockIndex::NonTrajectory(index) => Some(if is_particle_data {
+                &mut self.non_tr_particle_data[index]
+            } else {
+                &mut self.non_tr_data[index]
+            }),
+        }
+    }
+
     fn particle_data_block_create(&mut self, block_type_flag: &BlockType) {
         let frame_set = &mut self.current_trajectory_frame_set;
         match block_type_flag {
@@ -2978,17 +2994,17 @@ impl Trajectory {
     /// # Errors
     ///
     /// This function will return an error if .
-    #[expect(clippy::too_many_arguments)]
     fn tng_compress(
-        &self,
-        compress_algo_pos: &mut Vec<i32>,
-        compress_algo_vel: &mut Vec<i32>,
+        &mut self,
         block: &GenBlock,
         n_frames: i64,
         n_particles: i64,
         data_type: DataType,
         data: &[u8],
     ) -> Result<Option<Vec<u8>>, TngError> {
+        // Like C, update the stored algorithms in place, so no return path can lose them.
+        let compress_algo_pos = &mut self.compress_algo_pos;
+        let compress_algo_vel = &mut self.compress_algo_vel;
         let dest;
 
         let algo_find_n_frames;
@@ -3685,12 +3701,7 @@ impl Trajectory {
                     cloned_data.codec_id = Compression::Uncompressed;
                 }
                 Compression::TNG => {
-                    // to avoid overlapping borrows, we mem::take and put them back afterwards
-                    let mut compress_algo_pos = std::mem::take(&mut self.compress_algo_pos);
-                    let mut compress_algo_vel = std::mem::take(&mut self.compress_algo_vel);
                     if let Ok(compressed) = self.tng_compress(
-                        &mut compress_algo_pos,
-                        &mut compress_algo_vel,
                         block,
                         frame_step,
                         n_particles,
@@ -3730,8 +3741,6 @@ impl Trajectory {
                         )?;
                         return Ok(());
                     }
-                    self.compress_algo_pos = compress_algo_pos;
-                    self.compress_algo_vel = compress_algo_vel;
                 }
                 Compression::GZip => {
                     if let Ok(compressed) = Self::gzip_compress(&contents, contents.len()) {
@@ -7205,7 +7214,7 @@ impl Trajectory {
     ) {
         let mut stride_length = stride_length;
         if stride_length <= 0 {
-            stride_length = 0;
+            stride_length = 1;
         }
 
         let found_block = if is_particle_data {
@@ -7751,7 +7760,7 @@ impl Trajectory {
     ///
     /// Get the name of the program used when last modifying the trajectory.
     pub fn last_program_name_get(&self, max_len: usize) -> Result<&str, TngError> {
-        Self::validate_get_name_len(&self.last_program_name, "first user name", max_len)
+        Self::validate_get_name_len(&self.last_program_name, "last program name", max_len)
     }
 
     /// C API: `tng_last_program_name_set`.
@@ -7814,7 +7823,7 @@ impl Trajectory {
     ///
     /// Get the name of the computer used when last modifying the trajectory.
     pub fn last_computer_name_get(&self, max_len: usize) -> Result<&str, TngError> {
-        Self::validate_get_name_len(&self.last_computer_name, "first user name", max_len)
+        Self::validate_get_name_len(&self.last_computer_name, "last computer name", max_len)
     }
 
     /// C API: `tng_last_computer_name_set`.
@@ -8935,9 +8944,7 @@ impl Trajectory {
         particle_dependency: ParticleDependency,
         compression: Compression,
     ) -> Result<(), TngError> {
-        let mut data;
         let mut n_particles = 0;
-        let frame_pos;
         let block_type_flag;
         let mut stride_length = 100;
         let mut last_frame;
@@ -8967,8 +8974,9 @@ impl Trajectory {
                 - 1;
             if frame_nr > last_frame {
                 self.frame_set_write(USE_HASH)?;
+                // Start the new frame set at `frame_nr` itself
                 if last_frame + self.frame_set_n_frames < frame_nr {
-                    last_frame = frame_nr + 1;
+                    last_frame = frame_nr - 1;
                 }
                 self.frame_set_new(last_frame + 1, self.frame_set_n_frames)?;
             }
@@ -8981,9 +8989,32 @@ impl Trajectory {
             n_frames = self.current_trajectory_frame_set.n_frames;
         }
 
-        if particle_dependency == ParticleDependency::ParticleBlockData {
-            data = self.particle_data_find(block_id);
-            if data.is_none() {
+        let is_particle_data = particle_dependency == ParticleDependency::ParticleBlockData;
+        // Read before `data` borrows `self`.
+        let frame_set_first_frame = self.current_trajectory_frame_set.first_frame;
+
+        // Like C, write into the stored block, not a copy of it.
+        let data = if self.data_block_index(block_id, is_particle_data).is_some() {
+            let data = self
+                .data_block_mut(block_id, is_particle_data)
+                .expect("block was just found");
+            // (C)FIXME: Here we must be able to handle modified n_particles as well
+            if n_frames > data.n_frames {
+                let data_stride_length = data.stride_length;
+                if is_particle_data {
+                    data.allocate_particle_data_mem(
+                        n_frames,
+                        data_stride_length,
+                        n_particles,
+                        n_values_per_frame,
+                    );
+                } else {
+                    data.allocate_data_mem(n_frames, data_stride_length, n_values_per_frame);
+                }
+            }
+            data
+        } else {
+            if is_particle_data {
                 self.particle_data_block_add(
                     block_id,
                     block_name,
@@ -8997,82 +9028,65 @@ impl Trajectory {
                     compression,
                     None,
                 )?;
-                data = if block_type_flag == BlockType::Trajectory {
-                    Some(
-                        self.current_trajectory_frame_set
-                            .tr_particle_data
-                            .last()
-                            .expect("block was just created")
-                            .clone(),
-                    )
-                } else {
-                    Some(
-                        self.non_tr_particle_data
-                            .last()
-                            .expect("block was just created")
-                            .clone(),
-                    )
-                };
-                if let Some(data) = data.as_mut() {
-                    data.allocate_particle_data_mem(
-                        n_frames,
-                        stride_length,
-                        n_particles,
-                        n_values_per_frame,
-                    );
-                }
-            } else if let Some(data) = data.as_mut() {
-                // (C)FIXME: Here we must be able to handle modified n_particles as well
-                if n_frames > data.n_frames {
-                    data.allocate_particle_data_mem(
-                        n_frames,
-                        stride_length,
-                        n_particles,
-                        n_values_per_frame,
-                    );
-                }
-            }
-
-            let Some(mut data) = data else {
-                unreachable!("particle data block should exist after initialization")
-            };
-            if block_type_flag == BlockType::Trajectory {
-                stride_length = data.stride_length;
-
-                if is_first_frame_flag
-                    || data.first_frame_with_data < self.current_trajectory_frame_set.first_frame
-                {
-                    data.first_frame_with_data = frame_nr;
-                    frame_pos = 0;
-                } else {
-                    frame_pos =
-                        (frame_nr - self.current_trajectory_frame_set.first_frame) / stride_length;
-                }
-
-                data.values.as_mut().expect("values to be allocated")[((frame_pos
-                    * n_particles
-                    * n_values_per_frame)
-                    as usize
-                    * size_of::<f64>())..]
-                    .copy_from_slice(
-                        &values[..(n_particles * n_values_per_frame) as usize]
-                            .iter()
-                            .flat_map(|&x| x.to_ne_bytes())
-                            .collect::<Vec<_>>(),
-                    );
             } else {
-                data.values
-                    .as_mut()
-                    .expect("values to be allocated")
-                    .copy_from_slice(
-                        &values[..(n_particles * n_values_per_frame) as usize]
-                            .iter()
-                            .flat_map(|&x| x.to_ne_bytes())
-                            .collect::<Vec<_>>(),
-                    );
+                self.data_block_add(
+                    block_id,
+                    block_name,
+                    DataType::Double,
+                    &block_type_flag,
+                    n_frames,
+                    n_values_per_frame,
+                    stride_length,
+                    compression,
+                    None,
+                )?;
+            }
+            let blocks = match (is_particle_data, &block_type_flag) {
+                (true, BlockType::Trajectory) => {
+                    &mut self.current_trajectory_frame_set.tr_particle_data
+                }
+                (true, BlockType::NonTrajectory) => &mut self.non_tr_particle_data,
+                (false, BlockType::Trajectory) => &mut self.current_trajectory_frame_set.tr_data,
+                (false, BlockType::NonTrajectory) => &mut self.non_tr_data,
+            };
+            let data = blocks.last_mut().expect("block was just created");
+            if is_particle_data {
+                data.allocate_particle_data_mem(
+                    n_frames,
+                    stride_length,
+                    n_particles,
+                    n_values_per_frame,
+                );
+            } else {
+                data.allocate_data_mem(n_frames, stride_length, n_values_per_frame);
+            }
+            data
+        };
+
+        let frame_pos = if block_type_flag == BlockType::Trajectory {
+            if is_first_frame_flag || data.first_frame_with_data < frame_set_first_frame {
+                data.first_frame_with_data = frame_nr;
+                0
+            } else {
+                (frame_nr - frame_set_first_frame) / data.stride_length
             }
         } else {
-            // unimplemented!("")
+            0
+        };
+
+        // Copy one frame of values, like C's memcpy.
+        let n_frame_values = usize::try_from(if is_particle_data {
+            n_particles * n_values_per_frame
+        } else {
+            n_values_per_frame
+        })
+        .expect("usize from i64");
+        let start = usize::try_from(frame_pos).expect("usize from i64") * n_frame_values;
+        let dest = &mut data.values.as_mut().expect("values to be allocated")
+            [start * size_of::<f64>()..(start + n_frame_values) * size_of::<f64>()];
+        let (chunks, _) = dest.as_chunks_mut::<{ size_of::<f64>() }>();
+        for (chunk, value) in chunks.iter_mut().zip(&values[..n_frame_values]) {
+            *chunk = value.to_ne_bytes();
         }
 
         Ok(())
@@ -9563,4 +9577,153 @@ fn compress_uncompress_vel_gen<T: Float>(
     }
 
     Ok((prec_hi, prec_lo))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A trajectory with two particles whose headers are written to `file_name` in the temp dir.
+    fn two_particle_trajectory(file_name: &str) -> (Trajectory, PathBuf) {
+        let path = std::env::temp_dir().join(file_name);
+        let mut traj = Trajectory::new();
+        traj.output_file_set(&path);
+        let molecule_idx = traj.add_molecule("mol");
+        let chain_idx = traj.add_chain(molecule_idx, "A");
+        let residue_idx = traj.chain_residue_add(molecule_idx, chain_idx, "RES");
+        traj.residue_atom_add(molecule_idx, residue_idx, "A1", "A");
+        traj.residue_atom_add(molecule_idx, residue_idx, "A2", "A");
+        traj.molecule_cnt_set(molecule_idx, 1);
+        traj.file_headers_write(false).unwrap();
+        (traj, path)
+    }
+
+    fn f64_bytes(values: &[f64]) -> Vec<u8> {
+        values.iter().flat_map(|x| x.to_ne_bytes()).collect()
+    }
+
+    #[test]
+    fn util_generic_double_write_stores_each_particle_frame() {
+        let (mut traj, path) = two_particle_trajectory("tng_rs_generic_double_write_particle.tng");
+        // A 4-frame block with stride 1, as tng_util_generic_write_interval_double_set sets up.
+        traj.frame_set_new(0, 4).unwrap();
+        traj.particle_data_block_add(
+            BlockID::TrajVelocities,
+            "VELOCITIES",
+            DataType::Double,
+            &BlockType::Trajectory,
+            4,
+            3,
+            1,
+            0,
+            2,
+            Compression::TNG,
+            None,
+        )
+        .unwrap();
+        traj.current_trajectory_frame_set
+            .tr_particle_data
+            .last_mut()
+            .unwrap()
+            .allocate_particle_data_mem(4, 1, 2, 3);
+
+        let mut expected = Vec::new();
+        for frame in 0..4 {
+            let mut velocities: Vec<f64> = (0..6).map(|i| f64::from(frame * 10 + i)).collect();
+            traj.util_vel_with_time_double_write(i64::from(frame), 0.0, &mut velocities)
+                .unwrap();
+            expected.extend(f64_bytes(&velocities));
+        }
+
+        let data = traj.data_block_ref(BlockID::TrajVelocities, true).unwrap();
+        assert_eq!(data.values.as_deref(), Some(expected.as_slice()));
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn util_generic_double_write_stores_non_particle_data() {
+        let (mut traj, path) =
+            two_particle_trajectory("tng_rs_generic_double_write_non_particle.tng");
+        let mut box_shape: Vec<f64> = (1..=9).map(f64::from).collect();
+        traj.util_generic_double_write(
+            0,
+            &mut box_shape,
+            9,
+            BlockID::TrajBoxShape,
+            "BOX SHAPE",
+            ParticleDependency::NonParticleBlockData,
+            Compression::Uncompressed,
+        )
+        .unwrap();
+
+        let data = traj.data_block_ref(BlockID::TrajBoxShape, false).unwrap();
+        assert_eq!(
+            data.values.as_deref(),
+            Some(f64_bytes(&box_shape).as_slice())
+        );
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn util_generic_double_write_far_frame_starts_frame_set_at_it() {
+        let (mut traj, path) = two_particle_trajectory("tng_rs_generic_double_write_far_frame.tng");
+        traj.frame_set_n_frames = 4;
+        let mut first: Vec<f64> = (0..6).map(f64::from).collect();
+        let mut far: Vec<f64> = (10..16).map(f64::from).collect();
+        traj.util_vel_with_time_double_write(0, 0.0, &mut first)
+            .unwrap();
+        // Frame 10 lies past the next frame set (frames 4-7), so like C the new frame set
+        // starts at frame 10 itself.
+        traj.util_vel_with_time_double_write(10, 0.0, &mut far)
+            .unwrap();
+        assert_eq!(traj.current_trajectory_frame_set.first_frame, 10);
+        assert_eq!(traj.current_trajectory_frame_set.n_unwritten_frames, 1);
+        traj.util_trajectory_close().unwrap();
+
+        let mut traj = Trajectory::new();
+        traj.util_trajectory_open(&path, 'r').unwrap();
+        let (velocities, ..) = traj
+            .gen_data_vector_interval_get_as::<f64>(BlockID::TrajVelocities, true, 10, 10, USE_HASH)
+            .unwrap();
+        // TNG compression keeps the values to within the default precision of 0.001.
+        assert_eq!(velocities.len(), far.len());
+        for (read, written) in velocities.iter().zip(&far) {
+            assert!((read - written).abs() < 1e-3, "{read} != {written}");
+        }
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn failed_tng_compression_keeps_stored_algorithms() {
+        let (mut traj, path) = two_particle_trajectory("tng_rs_failed_tng_compression.tng");
+        traj.compress_algo_pos = vec![1, 2, 3, 4];
+        traj.compress_algo_vel = vec![5, 6, 7, 8];
+        traj.frame_set_new(0, 1).unwrap();
+        // TNG compression only handles positions and velocities, so compressing forces
+        // fails and the block is written uncompressed instead.
+        let forces = f64_bytes(&[1.0; 6]);
+        traj.particle_data_block_add(
+            BlockID::TrajForces,
+            "FORCES",
+            DataType::Double,
+            &BlockType::Trajectory,
+            1,
+            3,
+            1,
+            0,
+            2,
+            Compression::TNG,
+            Some(&forces),
+        )
+        .unwrap();
+        traj.frame_set_write(false).unwrap();
+
+        assert_eq!(traj.compress_algo_pos, [1, 2, 3, 4]);
+        assert_eq!(traj.compress_algo_vel, [5, 6, 7, 8]);
+
+        let _ = std::fs::remove_file(path);
+    }
 }
