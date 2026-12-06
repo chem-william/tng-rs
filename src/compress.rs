@@ -6,7 +6,7 @@ use std::{
 use log::debug;
 
 use crate::{
-    coder::Coder,
+    coder::{Coder, determine_best_coding_stop_bits, determine_best_coding_triple},
     fix_point::{FixT, f64_to_fixt_pair, fixt_pair_to_f64},
 };
 
@@ -530,7 +530,6 @@ pub(crate) fn determine_best_pos_initial_coding(
         let mut current_coding;
         let mut current_coding_parameter;
         let mut current_code_size;
-        let mut coder;
 
         // Start with XTC2, it should always work
         current_coding = TNG_COMPRESS_ALGO_POS_XTC2;
@@ -556,36 +555,22 @@ pub(crate) fn determine_best_pos_initial_coding(
 
         // Determine best parameter for triplet intra.
         current_coding = TNG_COMPRESS_ALGO_POS_TRIPLET_INTRA;
-        coder = Coder::default();
-        current_code_size = n_atoms * 3;
-        current_coding_parameter = 0;
-        if !coder.determine_best_coding_triple(
-            quant_intra,
-            &mut current_code_size,
-            &mut current_coding_parameter,
-            n_atoms,
-        ) && current_code_size < best_code_size
+        if let Some((parameter, code_size)) = determine_best_coding_triple(quant_intra, n_atoms * 3)
+            && code_size < best_code_size
         {
             best_coding = current_coding;
-            best_coding_parameter = current_coding_parameter;
-            best_code_size = current_code_size;
+            best_coding_parameter = parameter;
+            best_code_size = code_size;
         }
 
         // Determine best parameter for triplet one-to-one
         current_coding = TNG_COMPRESS_ALGO_POS_TRIPLET_ONETOONE;
-        coder = Coder::default();
-        current_code_size = n_atoms * 3;
-        current_coding_parameter = 0;
-        if !coder.determine_best_coding_triple(
-            quant,
-            &mut current_code_size,
-            &mut current_coding_parameter,
-            n_atoms,
-        ) && current_code_size < best_code_size
+        if let Some((parameter, code_size)) = determine_best_coding_triple(quant, n_atoms * 3)
+            && code_size < best_code_size
         {
             best_coding = current_coding;
-            best_coding_parameter = current_coding_parameter;
-            best_code_size = current_code_size;
+            best_coding_parameter = parameter;
+            best_code_size = code_size;
         }
 
         if speed >= 2 {
@@ -643,30 +628,16 @@ pub(crate) fn determine_best_pos_initial_coding(
             TNG_COMPRESS_ALGO_POS_XTC2
             | TNG_COMPRESS_ALGO_POS_XTC3
             | TNG_COMPRESS_ALGO_POS_BWLZH_INTRA => (initial_coding, 0),
-            TNG_COMPRESS_ALGO_POS_TRIPLET_INTRA => {
-                let mut coder = Coder::default();
-                let mut current_code_size = n_atoms * 3;
-                let mut resulting_coding_parameter = initial_coding_parameter;
-                coder.determine_best_coding_triple(
-                    quant_intra,
-                    &mut current_code_size,
-                    &mut resulting_coding_parameter,
-                    n_atoms,
-                );
-                (initial_coding, resulting_coding_parameter)
-            }
-            _ => {
-                let mut coder = Coder::default();
-                let mut current_code_size = n_atoms * 3;
-                let mut resulting_coding_parameter = initial_coding_parameter;
-                coder.determine_best_coding_triple(
-                    quant,
-                    &mut current_code_size,
-                    &mut resulting_coding_parameter,
-                    n_atoms,
-                );
-                (initial_coding, resulting_coding_parameter)
-            }
+            TNG_COMPRESS_ALGO_POS_TRIPLET_INTRA => (
+                initial_coding,
+                determine_best_coding_triple(quant_intra, n_atoms * 3)
+                    .map_or(initial_coding_parameter, |(parameter, _)| parameter),
+            ),
+            _ => (
+                initial_coding,
+                determine_best_coding_triple(quant, n_atoms * 3)
+                    .map_or(initial_coding_parameter, |(parameter, _)| parameter),
+            ),
         }
     } else {
         unreachable!("initial_coding != -1, but initial_coding_parameter != -1")
@@ -987,88 +958,60 @@ pub(crate) fn determine_best_pos_coding(
         best_coding_parameter = current_coding_parameter;
         best_code_size -= initial_code_size; // Correcet for the use of XTC2 for the first frame
 
+        let first_frame = usize::try_from(n_atoms * 3).expect("usize from u32");
+        let n_values = usize::try_from(n_atoms * 3 * (n_frames - 1)).expect("usize from u32");
+
         // Determine best parameter for stopbit interframe coding
         current_coding = TNG_COMPRESS_ALGO_POS_STOPBIT_INTER;
-        let mut coder = Coder::default();
-        let mut current_code_size_usize: usize = (n_atoms * 3 * (n_frames - 1))
-            .try_into()
-            .expect("usize from u32");
-        if !coder.determine_best_coding_stop_bits(
-            &mut quant_inter.as_mut().expect("quant_inter to be Some")
-                [(n_atoms * 3).try_into().expect("u32 to usize")..],
-            &mut current_code_size_usize,
-            &mut current_coding_parameter,
-            n_atoms.try_into().expect("usize from u32"),
+        if let Some((parameter, code_size)) = determine_best_coding_stop_bits(
+            &quant_inter.as_deref().expect("quant_inter to be Some")[first_frame..],
+            n_values,
         ) {
-            current_code_size = i32::try_from(current_code_size_usize).expect("i32 from usize");
+            current_code_size = i32::try_from(code_size).expect("i32 from usize");
             if current_code_size < best_code_size {
                 best_coding = current_coding;
-                best_coding_parameter = current_coding_parameter;
+                best_coding_parameter = parameter;
                 best_code_size = current_code_size;
             }
         }
 
         // Determine best parameter for triplet interframe coding
         current_coding = TNG_COMPRESS_ALGO_POS_TRIPLET_INTER;
-        coder = Coder::default();
-        current_code_size_usize = (n_atoms * 3 * (n_frames - 1))
-            .try_into()
-            .expect("usize from u32");
-        current_coding_parameter = 0;
-        if !coder.determine_best_coding_triple(
-            &mut quant_inter.as_mut().expect("quant_inter to be Some")
-                [(n_atoms * 3).try_into().expect("u32 to usize")..],
-            &mut current_code_size_usize,
-            &mut current_coding_parameter,
-            n_atoms.try_into().expect("usize from u32"),
+        if let Some((parameter, code_size)) = determine_best_coding_triple(
+            &quant_inter.as_deref().expect("quant_inter to be Some")[first_frame..],
+            n_values,
         ) {
-            current_code_size = i32::try_from(current_code_size_usize).expect("i32 from usize");
+            current_code_size = i32::try_from(code_size).expect("i32 from usize");
             if current_code_size < best_code_size {
                 best_coding = current_coding;
-                best_coding_parameter = current_coding_parameter;
+                best_coding_parameter = parameter;
                 best_code_size = current_code_size;
             }
         }
 
         // Determine best parameter for triplet intraframe coding
         current_coding = TNG_COMPRESS_ALGO_POS_TRIPLET_INTRA;
-        coder = Coder::default();
-        current_code_size_usize = (n_atoms * 3 * (n_frames - 1))
-            .try_into()
-            .expect("usize from u32");
-        current_coding_parameter = 0;
-        if !coder.determine_best_coding_triple(
-            &mut quant_intra.as_mut().expect("quant_intra to be Some")
-                [(n_atoms * 3).try_into().expect("u32 to usize")..],
-            &mut current_code_size_usize,
-            &mut current_coding_parameter,
-            n_atoms.try_into().expect("usize from u32"),
+        if let Some((parameter, code_size)) = determine_best_coding_triple(
+            &quant_intra.as_deref().expect("quant_intra to be Some")[first_frame..],
+            n_values,
         ) {
-            current_code_size = i32::try_from(current_code_size_usize).expect("i32 from usize");
+            current_code_size = i32::try_from(code_size).expect("i32 from usize");
             if current_code_size < best_code_size {
                 best_coding = current_coding;
-                best_coding_parameter = current_coding_parameter;
+                best_coding_parameter = parameter;
                 best_code_size = current_code_size;
             }
         }
 
         // Determine best parameter for triplet one-to-one coding
         current_coding = TNG_COMPRESS_ALGO_POS_TRIPLET_ONETOONE;
-        coder = Coder::default();
-        current_code_size_usize = (n_atoms * 3 * (n_frames - 1))
-            .try_into()
-            .expect("usize from u32");
-        current_coding_parameter = 0;
-        if !coder.determine_best_coding_triple(
-            &mut quant[(n_atoms * 3).try_into().expect("u32 to usize")..],
-            &mut current_code_size_usize,
-            &mut current_coding_parameter,
-            n_atoms.try_into().expect("usize from u32"),
-        ) {
-            current_code_size = i32::try_from(current_code_size_usize).expect("i32 from usize");
+        if let Some((parameter, code_size)) =
+            determine_best_coding_triple(&quant[first_frame..], n_values)
+        {
+            current_code_size = i32::try_from(code_size).expect("i32 from usize");
             if current_code_size < best_code_size {
                 best_coding = current_coding;
-                best_coding_parameter = current_coding_parameter;
+                best_coding_parameter = parameter;
                 best_code_size = current_code_size;
             }
         }
@@ -1130,7 +1073,10 @@ pub(crate) fn determine_best_pos_coding(
         *coding = best_coding;
         *coding_parameter = best_coding_parameter;
     } else if *coding_parameter == -1 {
-        let unpacked_quant_inter = quant_inter.as_mut().expect("quant_inter to be Some");
+        let unpacked_quant_inter = quant_inter.as_deref().expect("quant_inter to be Some");
+        let first_frame = usize::try_from(n_atoms * 3).expect("usize from u32");
+        let n_values = usize::try_from(n_atoms * 3 * (n_frames - 1)).expect("usize from u32");
+        // On failure the parameter stays -1, as in the C code.
         match *coding {
             TNG_COMPRESS_ALGO_POS_XTC2
             | TNG_COMPRESS_ALGO_POS_XTC3
@@ -1139,49 +1085,33 @@ pub(crate) fn determine_best_pos_coding(
                 *coding_parameter = 0;
             }
             TNG_COMPRESS_ALGO_POS_STOPBIT_INTER => {
-                let mut coder = Coder::default();
-                let current_code_size =
-                    i32::try_from(n_atoms * 3 * (n_frames - 1)).expect("i32 from u32");
-                coder.determine_best_coding_stop_bits(
-                    &mut unpacked_quant_inter[(n_atoms * 3).try_into().expect("u32 to usize")..],
-                    &mut current_code_size.try_into().expect("into u32"),
-                    coding_parameter,
-                    n_atoms.try_into().expect("usize from u32"),
-                );
+                if let Some((parameter, _)) =
+                    determine_best_coding_stop_bits(&unpacked_quant_inter[first_frame..], n_values)
+                {
+                    *coding_parameter = parameter;
+                }
             }
             TNG_COMPRESS_ALGO_POS_TRIPLET_INTER => {
-                let mut coder = Coder::default();
-                let current_code_size =
-                    i32::try_from(n_atoms * 3 * (n_frames - 1)).expect("i32 from u32");
-                coder.determine_best_coding_triple(
-                    &mut unpacked_quant_inter[(n_atoms * 3).try_into().expect("u32 to usize")..],
-                    &mut current_code_size.try_into().expect("into u32"),
-                    coding_parameter,
-                    n_atoms.try_into().expect("usize from u32"),
-                );
+                if let Some((parameter, _)) =
+                    determine_best_coding_triple(&unpacked_quant_inter[first_frame..], n_values)
+                {
+                    *coding_parameter = parameter;
+                }
             }
             TNG_COMPRESS_ALGO_POS_TRIPLET_INTRA => {
-                let mut coder = Coder::default();
-                let current_code_size =
-                    i32::try_from(n_atoms * 3 * (n_frames - 1)).expect("i32 from u32");
-                coder.determine_best_coding_triple(
-                    &mut quant_intra.as_mut().expect("quant_intra to be Some")
-                        [(n_atoms * 3).try_into().expect("u32 to usize")..],
-                    &mut current_code_size.try_into().expect("into u32"),
-                    coding_parameter,
-                    n_atoms.try_into().expect("usize from u32"),
-                );
+                if let Some((parameter, _)) = determine_best_coding_triple(
+                    &quant_intra.as_deref().expect("quant_intra to be Some")[first_frame..],
+                    n_values,
+                ) {
+                    *coding_parameter = parameter;
+                }
             }
             TNG_COMPRESS_ALGO_POS_TRIPLET_ONETOONE => {
-                let mut coder = Coder::default();
-                let current_code_size =
-                    i32::try_from(n_atoms * 3 * (n_frames - 1)).expect("i32 from u32");
-                coder.determine_best_coding_triple(
-                    &mut quant[(n_atoms * 3).try_into().expect("u32 to usize")..],
-                    &mut current_code_size.try_into().expect("into u32"),
-                    coding_parameter,
-                    n_atoms.try_into().expect("usize from u32"),
-                );
+                if let Some((parameter, _)) =
+                    determine_best_coding_triple(&quant[first_frame..], n_values)
+                {
+                    *coding_parameter = parameter;
+                }
             }
             _ => {}
         }
@@ -1379,68 +1309,48 @@ fn determine_best_vel_coding(
 
         // Test stopbit one-to-one
         current_coding = TNG_COMPRESS_ALGO_VEL_STOPBIT_ONETOONE;
-        current_code_size = n_atoms * 3 * (n_frames - 1);
-        current_coding_parameter = 00;
-        let mut coder = Coder::default();
-        coder.determine_best_coding_stop_bits(
-            &mut quant[n_atoms * 3..],
-            &mut current_code_size,
-            &mut current_coding_parameter,
-            n_atoms,
-        );
+        let n_values = n_atoms * 3 * (n_frames - 1);
+        // The C code ignores a failure here and keeps the input length with parameter 0.
+        (current_coding_parameter, current_code_size) =
+            determine_best_coding_stop_bits(&quant[n_atoms * 3..], n_values)
+                .unwrap_or((0, n_values));
         best_coding = current_coding;
         best_code_size = current_code_size;
         best_coding_parameter = current_coding_parameter;
 
         // Test triplet interframe
         current_coding = TNG_COMPRESS_ALGO_POS_TRIPLET_INTER;
-        current_code_size = n_atoms * 3 * (n_frames - 1);
-        current_coding_parameter = 0;
-        coder = Coder::default();
-        if !coder.determine_best_coding_triple(
-            &mut quant_inter.as_mut().expect("quant_inter to be Some")[n_atoms * 3..],
-            &mut current_code_size,
-            &mut current_coding_parameter,
-            n_atoms,
-        ) && current_code_size < best_code_size
+        if let Some((parameter, code_size)) = determine_best_coding_triple(
+            &quant_inter.as_deref().expect("quant_inter to be Some")[n_atoms * 3..],
+            n_values,
+        ) && code_size < best_code_size
         {
             best_coding = current_coding;
-            best_coding_parameter = current_coding_parameter;
-            best_code_size = current_code_size;
+            best_coding_parameter = parameter;
+            best_code_size = code_size;
         }
 
         // Test triplet one-to-one
         current_coding = TNG_COMPRESS_ALGO_VEL_TRIPLET_ONETOONE;
-        current_code_size = n_atoms * 3 * (n_frames - 1);
-        current_coding_parameter = 0;
-        coder = Coder::default();
-        if !coder.determine_best_coding_triple(
-            &mut quant[n_atoms * 3..],
-            &mut current_code_size,
-            &mut current_coding_parameter,
-            n_atoms,
-        ) && current_code_size < best_code_size
+        if let Some((parameter, code_size)) =
+            determine_best_coding_triple(&quant[n_atoms * 3..], n_values)
+            && code_size < best_code_size
         {
             best_coding = current_coding;
-            best_code_size = current_code_size;
-            best_coding_parameter = current_coding_parameter;
+            best_code_size = code_size;
+            best_coding_parameter = parameter;
         }
 
         // Test stopbit interframe
         current_coding = TNG_COMPRESS_ALGO_VEL_STOPBIT_INTER;
-        current_code_size = n_atoms * 3 * (n_frames - 1);
-        current_coding_parameter = 0;
-        coder = Coder::default();
-        if !coder.determine_best_coding_stop_bits(
-            &mut quant_inter.as_mut().expect("quant_inter to be Some")[n_atoms * 3..],
-            &mut current_code_size,
-            &mut current_coding_parameter,
-            n_atoms,
-        ) && current_code_size < best_code_size
+        if let Some((parameter, code_size)) = determine_best_coding_stop_bits(
+            &quant_inter.as_deref().expect("quant_inter to be Some")[n_atoms * 3..],
+            n_values,
+        ) && code_size < best_code_size
         {
             best_coding = current_coding;
-            best_code_size = current_code_size;
-            best_coding_parameter = current_coding_parameter;
+            best_code_size = code_size;
+            best_coding_parameter = parameter;
         }
 
         if speed >= 4 {
@@ -1499,41 +1409,32 @@ fn determine_best_vel_coding(
         {
             resulting_coding_parameter = 0;
         } else if coding == TNG_COMPRESS_ALGO_VEL_STOPBIT_ONETOONE {
-            let mut coder = Coder::default();
-            let mut current_code_size = n_atoms * 3 * (n_frames - 1);
-            coder.determine_best_coding_stop_bits(
-                &mut quant[n_atoms * 3..],
-                &mut current_code_size,
-                &mut resulting_coding_parameter,
-                n_atoms,
-            );
+            // On failure the parameter stays -1, as in the C code.
+            if let Some((parameter, _)) =
+                determine_best_coding_stop_bits(&quant[n_atoms * 3..], n_atoms * 3 * (n_frames - 1))
+            {
+                resulting_coding_parameter = parameter;
+            }
         } else if coding == TNG_COMPRESS_ALGO_VEL_TRIPLET_INTER {
-            let mut coder = Coder::default();
-            let mut current_code_size = n_atoms * 3 * (n_frames - 1);
-            coder.determine_best_coding_triple(
-                &mut quant_inter.as_deref_mut().expect("quant_inter to be Some")[n_atoms * 3..],
-                &mut current_code_size,
-                &mut resulting_coding_parameter,
-                n_atoms,
-            );
+            if let Some((parameter, _)) = determine_best_coding_triple(
+                &quant_inter.as_deref().expect("quant_inter to be Some")[n_atoms * 3..],
+                n_atoms * 3 * (n_frames - 1),
+            ) {
+                resulting_coding_parameter = parameter;
+            }
         } else if coding == TNG_COMPRESS_ALGO_VEL_TRIPLET_ONETOONE {
-            let mut coder = Coder::default();
-            let mut current_code_size = n_atoms * 3 * (n_frames - 1);
-            coder.determine_best_coding_triple(
-                &mut quant[n_atoms * 3..],
-                &mut current_code_size,
-                &mut resulting_coding_parameter,
-                n_atoms,
-            );
-        } else if coding == TNG_COMPRESS_ALGO_VEL_STOPBIT_INTER {
-            let mut coder = Coder::default();
-            let mut current_code_size = n_atoms * 3 * (n_frames - 1);
-            coder.determine_best_coding_stop_bits(
-                &mut quant_inter.as_deref_mut().expect("quant_inter to be Some")[n_atoms * 3..],
-                &mut current_code_size,
-                &mut resulting_coding_parameter,
-                n_atoms,
-            );
+            if let Some((parameter, _)) =
+                determine_best_coding_triple(&quant[n_atoms * 3..], n_atoms * 3 * (n_frames - 1))
+            {
+                resulting_coding_parameter = parameter;
+            }
+        } else if coding == TNG_COMPRESS_ALGO_VEL_STOPBIT_INTER
+            && let Some((parameter, _)) = determine_best_coding_stop_bits(
+                &quant_inter.as_deref().expect("quant_inter to be Some")[n_atoms * 3..],
+                n_atoms * 3 * (n_frames - 1),
+            )
+        {
+            resulting_coding_parameter = parameter;
         }
     }
     (resulting_coding, resulting_coding_parameter)
@@ -1749,42 +1650,25 @@ pub(crate) fn determine_best_vel_initial_coding(
         let mut best_coding_parameter = -1;
         let mut best_code_size = -1;
         let mut current_coding;
-        let mut current_coding_parameter;
-        let mut current_code_size;
-        let mut coder;
+        let current_coding_parameter;
+        let current_code_size;
         // Start to determine best parameter for stopbit one-to-one
         current_coding = TNG_COMPRESS_ALGO_VEL_STOPBIT_ONETOONE;
-        current_code_size = n_atoms * 3;
-        current_coding_parameter = 0;
-        coder = Coder::default();
-
-        if !coder.determine_best_coding_stop_bits(
-            quant,
-            &mut current_code_size,
-            &mut current_coding_parameter,
-            n_atoms,
-        ) {
+        if let Some((parameter, code_size)) = determine_best_coding_stop_bits(quant, n_atoms * 3) {
             best_coding = current_coding;
-            best_coding_parameter = current_coding_parameter;
-            best_code_size = i32::try_from(current_code_size).expect("i32 from usize");
+            best_coding_parameter = parameter;
+            best_code_size = i32::try_from(code_size).expect("i32 from usize");
         }
 
         //Determine best parameter for triplet one-to-one
         current_coding = TNG_COMPRESS_ALGO_VEL_TRIPLET_ONETOONE;
-        coder = Coder::default();
-        current_code_size = n_atoms * 3;
-        current_coding_parameter = 0;
-        if !coder.determine_best_coding_triple(
-            quant,
-            &mut current_code_size,
-            &mut current_coding_parameter,
-            n_atoms,
-        ) && (best_coding == -1
-            || (i32::try_from(current_code_size).expect("i32 from usize") < best_code_size))
+        if let Some((parameter, code_size)) = determine_best_coding_triple(quant, n_atoms * 3)
+            && (best_coding == -1
+                || (i32::try_from(code_size).expect("i32 from usize") < best_code_size))
         {
             best_coding = current_coding;
-            best_coding_parameter = current_coding_parameter;
-            best_code_size = i32::try_from(current_code_size).expect("i32 from usize");
+            best_coding_parameter = parameter;
+            best_code_size = i32::try_from(code_size).expect("i32 from usize");
         }
 
         // Test BWLZH one-to-one
@@ -1818,23 +1702,14 @@ pub(crate) fn determine_best_vel_initial_coding(
         if initial_coding == TNG_COMPRESS_ALGO_VEL_BWLZH_ONETOONE {
             resulting_coding_parameter = 0;
         } else if initial_coding == TNG_COMPRESS_ALGO_VEL_STOPBIT_ONETOONE {
-            let mut coder = Coder::default();
-            let mut current_code_size = n_atoms * 3;
-            coder.determine_best_coding_stop_bits(
-                quant,
-                &mut current_code_size,
-                &mut resulting_coding_parameter,
-                n_atoms,
-            );
+            // On failure the parameter stays -1, as in the C code.
+            if let Some((parameter, _)) = determine_best_coding_stop_bits(quant, n_atoms * 3) {
+                resulting_coding_parameter = parameter;
+            }
         } else if initial_coding == TNG_COMPRESS_ALGO_VEL_TRIPLET_ONETOONE {
-            let mut coder = Coder::default();
-            let mut current_code_size = n_atoms * 3;
-            coder.determine_best_coding_triple(
-                quant,
-                &mut current_code_size,
-                &mut resulting_coding_parameter,
-                n_atoms,
-            );
+            if let Some((parameter, _)) = determine_best_coding_triple(quant, n_atoms * 3) {
+                resulting_coding_parameter = parameter;
+            }
         } else {
             unreachable!("initial_coding != -1, but initial_coding_parameter != -1")
         }
