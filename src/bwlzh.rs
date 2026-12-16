@@ -155,7 +155,7 @@ pub(crate) fn bwlzh_compress_gen(
                     let result = ptngc_comp_conv_to_rle(&mtf[..nvals16], 1);
                     rle[..result.len()].copy_from_slice(&result);
                     nrle = result.len();
-                    debug!("Resulting RLE values: {}", rle.len());
+                    debug!("Resulting RLE values: {nrle}");
                 }
 
                 // reducealgo: RLE == 0, LZ77 == 1
