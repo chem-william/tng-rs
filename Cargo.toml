@@ -12,7 +12,7 @@ include = [
   "/src/**",
   "/Cargo.toml",
   "/README*",
-  "/LICENSE*",
+  "/LICENCE*",
   "!/src/c_comparison/**",
   "!/src/ffi.rs",
   "!/src/bin/**",
