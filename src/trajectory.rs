@@ -1111,7 +1111,10 @@ impl Trajectory {
             self.md5_remaining_append(block, start_pos, &mut hasher)?;
             let hash = hasher.finalize();
             if block.md5_hash != [0u8; MD5_HASH_LEN] && block.md5_hash != hash {
-                eprintln!("Particle mapping block contents corrupt. Hashes do not match.");
+                warn!(
+                    "Frame set block contents corrupt (first frame {}). Hashes do not match.",
+                    self.current_trajectory_frame_set.first_frame
+                );
             }
         } else {
             // Seek to the end of the block
@@ -1221,7 +1224,7 @@ impl Trajectory {
             self.md5_remaining_append(block, start_pos, &mut hasher)?;
             let hash = hasher.finalize();
             if block.md5_hash != [0u8; MD5_HASH_LEN] && block.md5_hash != hash {
-                eprintln!("Particle mapping block contents corrupt. Hashes do not match.");
+                warn!("Particle mapping block contents corrupt. Hashes do not match.");
             }
         } else {
             self.input_file
@@ -1386,7 +1389,7 @@ impl Trajectory {
             self.md5_remaining_append(block, start_pos, &mut hasher)?;
             let hash = hasher.finalize();
             if block.md5_hash != [0u8; MD5_HASH_LEN] && block.md5_hash != hash {
-                eprintln!("Particle mapping block contents corrupt. Hashes do not match.");
+                warn!("General info block contents corrupt. Hashes do not match.");
             }
         } else {
             // Seek to the end of the block
@@ -1630,7 +1633,7 @@ impl Trajectory {
             self.md5_remaining_append(block, start_pos, &mut hasher)?;
             let hash = hasher.finalize();
             if block.md5_hash != [0u8; MD5_HASH_LEN] && block.md5_hash != hash {
-                eprintln!("Particle mapping block contents corrupt. Hashes do not match.");
+                warn!("Molecules block contents corrupt. Hashes do not match.");
             }
         } else {
             let new_pos = (i128::from(start_pos) + i128::from(block.block_contents_size))
@@ -2275,7 +2278,10 @@ impl Trajectory {
             self.md5_remaining_append(block, start_pos, &mut hasher)?;
             let hash = hasher.finalize();
             if block.md5_hash != [0u8; MD5_HASH_LEN] && block.md5_hash != hash {
-                eprintln!("Particle mapping block contents corrupt. Hashes do not match.");
+                warn!(
+                    "Data block contents corrupt ({}). Hashes do not match.",
+                    block.name.as_deref().unwrap_or("unnamed")
+                );
             }
         } else {
             self.input_file
@@ -7546,7 +7552,7 @@ impl Trajectory {
                     .seek(SeekFrom::Start(medium_prev as u64))?;
 
                 if let Err(e) = self.block_header_read(&mut block) {
-                    eprintln!("Cannot read frame set header. {}:{}", file!(), line!());
+                    warn!("Cannot read frame set header.");
                     self.output_file = self.input_file.take();
                     self.input_file = temp_input;
                     return Err(e);
@@ -7588,7 +7594,7 @@ impl Trajectory {
                             .seek(SeekFrom::Start(long_prev as u64))?;
 
                         if let Err(e) = self.block_header_read(&mut block) {
-                            eprintln!("Cannot read frame set header. {}:{}", file!(), line!());
+                            warn!("Cannot read frame set header.");
                             self.output_file = self.input_file.take();
                             self.input_file = temp_input;
                             return Err(e);

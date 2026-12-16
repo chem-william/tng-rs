@@ -2,6 +2,7 @@
 name = "tng-rs"
 version = "0.4.0"
 edition = "2024"
+rust-version = "1.91.0"
 description = "A Rust port of the Trajectory Next Generation (TNG) library"
 readme = "README.md"
 repository = "https://github.com/chem-william/tng-rs"
@@ -12,7 +13,7 @@ include = [
   "/src/**",
   "/Cargo.toml",
   "/README*",
-  "/LICENSE*",
+  "/LICENCE*",
   "!/src/c_comparison/**",
   "!/src/ffi.rs",
   "!/src/bin/**",

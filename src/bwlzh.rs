@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use log::debug;
+use log::{debug, warn};
 
 use crate::{
     huffmem::{
@@ -155,7 +155,7 @@ pub(crate) fn bwlzh_compress_gen(
                     let result = ptngc_comp_conv_to_rle(&mtf[..nvals16], 1);
                     rle[..result.len()].copy_from_slice(&result);
                     nrle = result.len();
-                    debug!("Resulting RLE values: {}", rle.len());
+                    debug!("Resulting RLE values: {nrle}");
                 }
 
                 // reducealgo: RLE == 0, LZ77 == 1
@@ -483,7 +483,7 @@ pub(crate) fn bwlzh_decompress(input: &[u8], nvals: i32, vals: &mut [u32]) {
 /// Burrows-Wheeler transform
 pub(crate) fn ptngc_comp_to_bwt(vals: &[u32], nvals: usize, output: &mut [u32]) -> usize {
     if nvals > 0x00FF_FFFF {
-        println!("BWT cannot pack more than {} values.", 0x00FF_FFFF);
+        warn!("BWT cannot pack more than {} values.", 0x00FF_FFFF);
     }
 
     // Also note that repeat pattern k (kmax) cannot be larger than 255
