@@ -490,12 +490,12 @@ fn output_int(output: &mut [u8], outdata: &mut usize, n: u32) {
 // Speed 6 always tests if BWLZH is better and if it is uses it. This can be very slow.
 pub(crate) fn ptngc_pack_array_xtc3(
     input: &mut [i32],
-    length: &mut usize,
+    length: usize,
     natoms: usize,
-    speed: &mut usize,
-) -> (Vec<u8>, usize) {
+    speed: usize,
+) -> Vec<u8> {
     let mut outdata = 0;
-    let ntriplets = *length / 3;
+    let ntriplets = length / 3;
     let mut runlength = 0; // Initial runlength. "Stupidly" set to zero for simplicity and explicity
 
     // Initial guess is that we should not swap the first two atoms in each large+small transition
@@ -514,13 +514,13 @@ pub(crate) fn ptngc_pack_array_xtc3(
     xtc3_context.minint.copy_from_slice(&input[..3]);
 
     // Values of speed should be sane
-    *speed = (*speed).clamp(1, 6);
+    let speed = speed.clamp(1, 6);
 
     // Allocate enough memory for output
-    let mut output = if *length < 48 {
+    let mut output = if length < 48 {
         vec![0; 48 * 8]
     } else {
-        vec![0; 8 * (*length)]
+        vec![0; 8 * length]
     };
 
     for i in 0..ntriplets {
@@ -558,7 +558,7 @@ pub(crate) fn ptngc_pack_array_xtc3(
     // Find the largest value that is not large. Not large is half index of large
     let max_small = ptngc_magic(usize::try_from(small_index).expect("usize from u32"));
     let mut intmax = 0;
-    for item in &input[..*length] {
+    for item in &input[..length] {
         let s = positive_int(*item);
         if s > intmax && s < max_small {
             intmax = s;
@@ -1003,7 +1003,7 @@ pub(crate) fn ptngc_pack_array_xtc3(
     );
     if !xtc3_context.instructions.is_empty() {
         let mut bwlzh_buf = vec![0; bwlzh_get_buflen(xtc3_context.instructions.len())];
-        let bwlzh_buf_len = if *speed >= 5 {
+        let bwlzh_buf_len = if speed >= 5 {
             bwlzh_compress(
                 &xtc3_context.instructions,
                 xtc3_context.instructions.len(),
@@ -1032,7 +1032,7 @@ pub(crate) fn ptngc_pack_array_xtc3(
     );
     if !xtc3_context.rle.is_empty() {
         let mut bwlzh_buf = vec![0; bwlzh_get_buflen(xtc3_context.rle.len())];
-        let bwlzh_buf_len = if *speed >= 5 {
+        let bwlzh_buf_len = if speed >= 5 {
             bwlzh_compress(&xtc3_context.rle, xtc3_context.rle.len(), &mut bwlzh_buf)
         } else {
             bwlzh_compress_no_lz77(&xtc3_context.rle, xtc3_context.rle.len(), &mut bwlzh_buf)
@@ -1054,15 +1054,15 @@ pub(crate) fn ptngc_pack_array_xtc3(
     let mut bwlzh_buf;
     let mut bwlzh_buf_len;
     if !xtc3_context.large_direct.is_empty() {
-        if *speed <= 2
-            || (*speed <= 5
+        if speed <= 2
+            || (speed <= 5
                 && (!heuristic_bwlzh(&xtc3_context.large_direct, xtc3_context.large_direct.len())))
         {
             bwlzh_buf = vec![];
             bwlzh_buf_len = usize::try_from(i32::MAX).expect("usize from i32");
         } else {
             bwlzh_buf = vec![0; bwlzh_get_buflen(xtc3_context.large_direct.len())];
-            bwlzh_buf_len = if *speed >= 5 {
+            bwlzh_buf_len = if speed >= 5 {
                 bwlzh_compress(
                     &xtc3_context.large_direct,
                     xtc3_context.large_direct.len(),
@@ -1095,8 +1095,8 @@ pub(crate) fn ptngc_pack_array_xtc3(
         u32::try_from(xtc3_context.large_intra_delta.len()).expect("u32 from usize"),
     );
     if !xtc3_context.large_intra_delta.is_empty() {
-        if (*speed <= 2)
-            || ((*speed <= 5)
+        if (speed <= 2)
+            || ((speed <= 5)
                 && (!heuristic_bwlzh(
                     &xtc3_context.large_intra_delta,
                     xtc3_context.large_intra_delta.len(),
@@ -1106,7 +1106,7 @@ pub(crate) fn ptngc_pack_array_xtc3(
             bwlzh_buf_len = usize::try_from(i32::MAX).expect("usize from i32");
         } else {
             bwlzh_buf = vec![0; bwlzh_get_buflen(xtc3_context.large_intra_delta.len())];
-            bwlzh_buf_len = if *speed >= 5 {
+            bwlzh_buf_len = if speed >= 5 {
                 bwlzh_compress(
                     &xtc3_context.large_intra_delta,
                     xtc3_context.large_intra_delta.len(),
@@ -1141,8 +1141,8 @@ pub(crate) fn ptngc_pack_array_xtc3(
         u32::try_from(xtc3_context.large_inter_delta.len()).expect("u32 from usize"),
     );
     if !xtc3_context.large_inter_delta.is_empty() {
-        if (*speed <= 2)
-            || ((*speed <= 5)
+        if (speed <= 2)
+            || ((speed <= 5)
                 && (!heuristic_bwlzh(
                     &xtc3_context.large_inter_delta,
                     xtc3_context.large_inter_delta.len(),
@@ -1152,7 +1152,7 @@ pub(crate) fn ptngc_pack_array_xtc3(
             bwlzh_buf_len = usize::try_from(i32::MAX).expect("usize from i32");
         } else {
             bwlzh_buf = vec![0; bwlzh_get_buflen(xtc3_context.large_inter_delta.len())];
-            bwlzh_buf_len = if *speed >= 5 {
+            bwlzh_buf_len = if speed >= 5 {
                 bwlzh_compress(
                     &xtc3_context.large_inter_delta,
                     xtc3_context.large_inter_delta.len(),
@@ -1187,15 +1187,15 @@ pub(crate) fn ptngc_pack_array_xtc3(
         u32::try_from(xtc3_context.smallintra.len()).expect("u32 from usize"),
     );
     if !xtc3_context.smallintra.is_empty() {
-        if (*speed <= 2)
-            || ((*speed <= 5)
+        if (speed <= 2)
+            || ((speed <= 5)
                 && (!heuristic_bwlzh(&xtc3_context.smallintra, xtc3_context.smallintra.len())))
         {
             bwlzh_buf = vec![];
             bwlzh_buf_len = usize::try_from(i32::MAX).expect("usize from i32");
         } else {
             bwlzh_buf = vec![0; bwlzh_get_buflen(xtc3_context.smallintra.len())];
-            bwlzh_buf_len = if *speed >= 5 {
+            bwlzh_buf_len = if speed >= 5 {
                 bwlzh_compress(
                     &xtc3_context.smallintra,
                     xtc3_context.smallintra.len(),
@@ -1221,7 +1221,8 @@ pub(crate) fn ptngc_pack_array_xtc3(
             base_buf_len,
         );
     }
-    (output, outdata)
+    output.truncate(outdata);
+    output
 }
 
 fn decompress_bwlzh_block(ptr: &mut &[u8], nvals: usize, vals: &mut Vec<u32>) {
@@ -1621,12 +1622,11 @@ mod pack_tests {
     fn one_atom() {
         let mut input = vec![100, 200, 300];
         let natoms = 1;
-        let mut speed = 1;
-        let mut length = input.len();
-        let (output, output_len) =
-            ptngc_pack_array_xtc3(&mut input, &mut length, natoms, &mut speed);
+        let speed = 1;
+        let length = input.len();
+        let output = ptngc_pack_array_xtc3(&mut input, length, natoms, speed);
         assert_eq!(
-            output[..output_len],
+            output,
             [
                 199, 0, 0, 0, 143, 1, 0, 0, 87, 2, 0, 0, 1, 0, 0, 0, 119, 0, 0, 0, 1, 0, 0, 0, 1,
                 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 26, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1,
@@ -1648,12 +1648,11 @@ mod pack_tests {
             99, 199, 299,
         ];
         let natoms = 3;
-        let mut speed = 3;
-        let mut length = input.len();
-        let (output, output_len) =
-            ptngc_pack_array_xtc3(&mut input, &mut length, natoms, &mut speed);
+        let speed = 3;
+        let length = input.len();
+        let output = ptngc_pack_array_xtc3(&mut input, length, natoms, speed);
         assert_eq!(
-            output[..output_len],
+            output,
             [
                 197, 0, 0, 0, 141, 1, 0, 0, 85, 2, 0, 0, 5, 0, 0, 0, 127, 0, 0, 0, 5, 0, 0, 0, 5,
                 0, 0, 0, 5, 0, 0, 0, 2, 0, 0, 0, 0, 5, 0, 0, 0, 30, 0, 0, 0, 1, 0, 5, 0, 0, 0, 5,
@@ -1680,12 +1679,11 @@ mod pack_tests {
             50,  50,  50    // atom 5
         ];
         let natoms = 6;
-        let mut speed = 4;
-        let mut length = input.len();
-        let (output, output_len) =
-            ptngc_pack_array_xtc3(&mut input, &mut length, natoms, &mut speed);
+        let speed = 4;
+        let length = input.len();
+        let output = ptngc_pack_array_xtc3(&mut input, length, natoms, speed);
         assert_eq!(
-            output[..output_len],
+            output,
             [
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 127, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0,
                 0, 5, 0, 0, 0, 3, 0, 0, 0, 0, 5, 0, 0, 0, 30, 0, 0, 0, 1, 0, 5, 0, 0, 0, 5, 0, 0,
@@ -1716,7 +1714,7 @@ mod pack_tests {
             504, 1004, 1504    // atom 3
         ];
         let natoms = 4;
-        let mut length = input.len();
+        let length = input.len();
         let expected_outputs = [[
             227, 3, 0, 0, 203, 7, 0, 0, 179, 11, 0, 0, 2, 0, 0, 0, 122, 0, 0, 0, 2, 0, 0, 0, 2, 0,
             0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 27, 0, 0, 0, 1, 0, 2, 0, 0, 0, 2, 0, 0, 0,
@@ -1733,10 +1731,8 @@ mod pack_tests {
         ]; 6];
 
         for (speed, expected) in (1..7).zip(expected_outputs) {
-            let mut tmp_speed = speed;
-            let (output, output_len) =
-                ptngc_pack_array_xtc3(&mut input, &mut length, natoms, &mut tmp_speed);
-            assert_eq!(output[..output_len], expected,);
+            let output = ptngc_pack_array_xtc3(&mut input, length, natoms, speed);
+            assert_eq!(output, expected);
         }
     }
 
@@ -1750,12 +1746,11 @@ mod pack_tests {
             30,  30,  30,   // atom 3
         ];
         let natoms = 4;
-        let mut speed = 6;
-        let mut length = input.len();
-        let (output, output_len) =
-            ptngc_pack_array_xtc3(&mut input, &mut length, natoms, &mut speed);
+        let speed = 6;
+        let length = input.len();
+        let output = ptngc_pack_array_xtc3(&mut input, length, natoms, speed);
         assert_eq!(
-            output[..output_len],
+            output,
             [
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 122, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0,
                 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 27, 0, 0, 0, 1, 0, 2, 0, 0, 0, 2, 0, 0,

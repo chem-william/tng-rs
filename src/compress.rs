@@ -695,7 +695,7 @@ pub(crate) fn compress_quantized_pos(
     mut quant_intra: Option<&mut [i32]>,
     n_atoms: u32,
     n_frames: u32,
-    mut speed: usize,
+    speed: usize,
     initial_coding: i32,
     initial_coding_parameter: i32,
     coding: i32,
@@ -776,34 +776,33 @@ pub(crate) fn compress_quantized_pos(
     bufloc += 4;
 
     // The initial frame
-    let output_length;
     let length = n_atoms * 3;
     match initial_coding {
         TNG_COMPRESS_ALGO_POS_XTC2
         | TNG_COMPRESS_ALGO_POS_TRIPLET_ONETOONE
         | TNG_COMPRESS_ALGO_POS_XTC3 => {
             let mut coder = Coder::default();
-            (datablock, output_length) = coder
+            datablock = coder
                 .pack_array(
                     quant,
-                    &mut length.try_into().expect("usize from u32"),
+                    length.try_into().expect("usize from u32"),
                     initial_coding,
                     initial_coding_parameter,
                     n_atoms.try_into().expect("usize from u32"),
-                    &mut speed,
+                    speed,
                 )
                 .expect("packed array");
         }
         TNG_COMPRESS_ALGO_POS_TRIPLET_INTRA | TNG_COMPRESS_ALGO_POS_BWLZH_INTRA => {
             let mut coder = Coder::default();
-            (datablock, output_length) = coder
+            datablock = coder
                 .pack_array(
                     quant_intra.as_mut().expect("quant_intra to be Some"),
-                    &mut length.try_into().expect("usize from u32"),
+                    length.try_into().expect("usize from u32"),
                     initial_coding,
                     initial_coding_parameter,
                     n_atoms.try_into().expect("usize from u32"),
-                    &mut speed,
+                    speed,
                 )
                 .expect("packed array");
         }
@@ -811,6 +810,7 @@ pub(crate) fn compress_quantized_pos(
             unreachable!()
         }
     }
+    let output_length = datablock.len();
     // Block length
     if let Some(mut_data) = data.as_mut() {
         bufferfix(
@@ -822,18 +822,18 @@ pub(crate) fn compress_quantized_pos(
     bufloc += 4;
     // The actual data block
     if let Some(mut_data) = data.as_mut() {
-        mut_data[bufloc..bufloc + output_length].copy_from_slice(&datablock[..output_length]);
+        mut_data[bufloc..bufloc + output_length].copy_from_slice(&datablock);
     }
     bufloc += output_length;
 
     // The remaining frames
     if n_frames > 1 {
         let us_natoms = usize::try_from(n_atoms).expect("usize from u32");
-        let mut fallback_len = us_natoms
+        let n_values = us_natoms
             .checked_mul(3)
             .and_then(|v| v.checked_mul(usize::try_from(n_frames - 1).expect("usize from u32")))
-            .expect("fallback_len overflow");
-        let result = match coding {
+            .expect("n_values overflow");
+        let datablock = match coding {
             // Inter-frame compression
             TNG_COMPRESS_ALGO_POS_STOPBIT_INTER
             | TNG_COMPRESS_ALGO_POS_TRIPLET_INTER
@@ -841,11 +841,11 @@ pub(crate) fn compress_quantized_pos(
                 let mut coder = Coder::default();
                 coder.pack_array(
                     &mut quant_inter.expect("quant_inter to be Some")[us_natoms * 3..],
-                    &mut fallback_len,
+                    n_values,
                     coding,
                     coding_parameter,
                     us_natoms,
-                    &mut speed,
+                    speed,
                 )
             }
             // One-to-one compression?
@@ -855,11 +855,11 @@ pub(crate) fn compress_quantized_pos(
                 let mut coder = Coder::default();
                 coder.pack_array(
                     &mut quant[us_natoms * 3..],
-                    &mut fallback_len,
+                    n_values,
                     coding,
                     coding_parameter,
                     us_natoms,
-                    &mut speed,
+                    speed,
                 )
             }
             // Intra-frame compression?
@@ -867,17 +867,17 @@ pub(crate) fn compress_quantized_pos(
                 let mut coder = Coder::default();
                 coder.pack_array(
                     &mut quant_intra.expect("quant_intra to be Some")[us_natoms * 3..],
-                    &mut fallback_len,
+                    n_values,
                     coding,
                     coding_parameter,
                     us_natoms,
-                    &mut speed,
+                    speed,
                 )
             }
             _ => None,
         };
-        // Always have a length and a data slice to write
-        let (datablock, output_length) = result.unwrap_or_else(|| (Vec::new(), fallback_len));
+        // As in the C code, the block length is the number of values if nothing was packed
+        let output_length = datablock.as_ref().map_or(n_values, Vec::len);
         // Block length
         if let Some(mut_data) = data.as_mut() {
             bufferfix(
@@ -887,10 +887,10 @@ pub(crate) fn compress_quantized_pos(
             );
         }
         bufloc += 4;
-        if !datablock.is_empty()
+        if let Some(datablock) = datablock
             && let Some(mut_data) = data.as_mut()
         {
-            mut_data[bufloc..bufloc + output_length].copy_from_slice(&datablock[..output_length]);
+            mut_data[bufloc..bufloc + output_length].copy_from_slice(&datablock);
         }
         bufloc += output_length;
     }
@@ -1447,7 +1447,7 @@ fn compress_quantized_vel(
     quant_inter: Option<&mut [i32]>,
     n_atoms: usize,
     n_frames: usize,
-    mut speed: usize,
+    speed: usize,
     initial_coding: i32,
     initial_coding_parameter: i32,
     coding: i32,
@@ -1534,28 +1534,26 @@ fn compress_quantized_vel(
     bufloc += 4;
 
     // The initial frame
-    let output_length;
-    let mut length = n_atoms * 3;
+    let length = n_atoms * 3;
     let datablock = match initial_coding {
         TNG_COMPRESS_ALGO_VEL_STOPBIT_ONETOONE
         | TNG_COMPRESS_ALGO_VEL_TRIPLET_ONETOONE
         | TNG_COMPRESS_ALGO_VEL_BWLZH_ONETOONE => {
             let mut coder = Coder::default();
-            let out_datablock;
-            (out_datablock, output_length) = coder
+            coder
                 .pack_array(
                     quant,
-                    &mut length,
+                    length,
                     initial_coding,
                     initial_coding_parameter,
                     n_atoms,
-                    &mut speed,
+                    speed,
                 )
-                .expect("packed array");
-            Some(out_datablock)
+                .expect("packed array")
         }
         _ => unreachable!(),
     };
+    let output_length = datablock.len();
     // Block length
     if let Some(mut_data) = data.as_mut() {
         bufferfix(
@@ -1567,21 +1565,18 @@ fn compress_quantized_vel(
     bufloc += 4;
 
     // The actual data block
-    if let Some(mut_data) = data.as_mut()
-        && let Some(db) = datablock
-    {
-        mut_data[bufloc..bufloc + output_length].copy_from_slice(&db[..output_length]);
+    if let Some(mut_data) = data.as_mut() {
+        mut_data[bufloc..bufloc + output_length].copy_from_slice(&datablock);
         bufloc += output_length;
     }
 
     if n_frames > 1 {
-        // datablock = None;
         let us_natoms = n_atoms;
-        let mut fallback_len = us_natoms
+        let n_values = us_natoms
             .checked_mul(3)
             .and_then(|v| v.checked_mul(n_frames - 1))
-            .expect("fallback_len overflow");
-        let result = match coding {
+            .expect("n_values overflow");
+        let datablock = match coding {
             // Inter-frame compression?
             TNG_COMPRESS_ALGO_VEL_TRIPLET_INTER
             | TNG_COMPRESS_ALGO_VEL_STOPBIT_INTER
@@ -1589,11 +1584,11 @@ fn compress_quantized_vel(
                 let mut coder = Coder::default();
                 coder.pack_array(
                     &mut quant_inter.expect("quant_inter to be Some")[us_natoms * 3..],
-                    &mut fallback_len,
+                    n_values,
                     coding,
                     coding_parameter,
                     us_natoms,
-                    &mut speed,
+                    speed,
                 )
             }
             // One-to-one compression?
@@ -1603,17 +1598,17 @@ fn compress_quantized_vel(
                 let mut coder = Coder::default();
                 coder.pack_array(
                     &mut quant[us_natoms * 3..],
-                    &mut fallback_len,
+                    n_values,
                     coding,
                     coding_parameter,
                     us_natoms,
-                    &mut speed,
+                    speed,
                 )
             }
             _ => None,
         };
-        // Always have a length and a data slice to write
-        let (datablock, output_length) = result.unwrap_or_else(|| (Vec::new(), fallback_len));
+        // As in the C code, the block length is the number of values if nothing was packed
+        let output_length = datablock.as_ref().map_or(n_values, Vec::len);
         // Block length
         if let Some(mut_data) = data.as_mut() {
             bufferfix(
@@ -1623,10 +1618,10 @@ fn compress_quantized_vel(
             );
         }
         bufloc += 4;
-        if !datablock.is_empty()
+        if let Some(datablock) = datablock
             && let Some(mut_data) = data.as_mut()
         {
-            mut_data[bufloc..bufloc + output_length].copy_from_slice(&datablock[..output_length]);
+            mut_data[bufloc..bufloc + output_length].copy_from_slice(&datablock);
         }
         bufloc += output_length;
     }

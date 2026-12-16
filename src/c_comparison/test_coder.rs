@@ -16,22 +16,14 @@ use crate::compress::{
 };
 use crate::ffi;
 
-fn rust_run_pack(input: &[i32], algo: i32, natoms: usize, speed: usize) -> (Vec<u8>, usize) {
+fn rust_run_pack(input: &[i32], algo: i32, natoms: usize, speed: usize) -> Vec<u8> {
     init_logger();
     let mut coder = Coder::default();
     let mut input = input.to_vec();
-    let mut length = input.len();
-    let mut speed = speed;
+    let length = input.len();
     let coding_param = 0;
     coder
-        .pack_array(
-            &mut input,
-            &mut length,
-            algo,
-            coding_param,
-            natoms,
-            &mut speed,
-        )
+        .pack_array(&mut input, length, algo, coding_param, natoms, speed)
         .unwrap()
 }
 
@@ -63,66 +55,66 @@ fn bwlzh1() {
     let input = vec![5, -10, 42, -7, 0, -999];
 
     let algo = TNG_COMPRESS_ALGO_BWLZH1;
-    let (rust_output, rust_output_length) = rust_run_pack(&input, algo, 2, 9);
+    let rust_output = rust_run_pack(&input, algo, 2, 9);
     let (c_output, _c_length) = c_run_pack(&mut input.clone(), algo, 2, 9);
 
-    assert_eq!(rust_output[..rust_output_length], c_output);
+    assert_eq!(rust_output, c_output);
 }
 
 #[test]
 fn bwlzh2() {
     let input = vec![-1, -2, -3, 10, 20, 30];
     let algo = TNG_COMPRESS_ALGO_BWLZH2;
-    let (rust_output, rust_output_length) = rust_run_pack(&input, algo, 1, 9);
+    let rust_output = rust_run_pack(&input, algo, 1, 9);
     let (c_output, _c_length) = c_run_pack(&mut input.clone(), algo, 1, 9);
 
-    assert_eq!(rust_output[..rust_output_length], c_output);
+    assert_eq!(rust_output, c_output);
 }
 
 #[test]
 fn xtc2() {
     let input = vec![-1, -2, -3, 10, 20, 30];
     let algo = TNG_COMPRESS_ALGO_POS_XTC2;
-    let (rust_output, rust_output_length) = rust_run_pack(&input, algo, 1, 9);
+    let rust_output = rust_run_pack(&input, algo, 1, 9);
     let (c_output, _c_length) = c_run_pack(&mut input.clone(), algo, 1, 9);
 
-    assert_eq!(rust_output[..rust_output_length], c_output);
+    assert_eq!(rust_output, c_output);
 }
 
 #[test]
 fn xtc3() {
     let input = vec![-1, -2, -3, 10, 20, 30];
     let algo = TNG_COMPRESS_ALGO_POS_XTC3;
-    let (rust_output, rust_output_length) = rust_run_pack(&input, algo, 1, 9);
+    let rust_output = rust_run_pack(&input, algo, 1, 9);
     let (c_output, _c_length) = c_run_pack(&mut input.clone(), algo, 1, 9);
 
-    assert_eq!(rust_output[..rust_output_length], c_output);
+    assert_eq!(rust_output, c_output);
 }
 
 #[test]
 fn triplet() {
     let input = vec![-1, -2, -3, 10, 20, 30];
     let algo = TNG_COMPRESS_ALGO_TRIPLET;
-    let (rust_output, rust_output_length) = rust_run_pack(&input, algo, 1, 9);
+    let rust_output = rust_run_pack(&input, algo, 1, 9);
     let (c_output, _c_length) = c_run_pack(&mut input.clone(), algo, 1, 9);
 
-    assert_eq!(rust_output[..rust_output_length], c_output);
+    assert_eq!(rust_output, c_output);
 }
 
 #[test]
 fn bwlzh1_low_speed() {
     let input = vec![5, -10, 42, -7, 0, -999];
     let algo = TNG_COMPRESS_ALGO_BWLZH1;
-    let (rust_output, rust_output_length) = rust_run_pack(&input, algo, 2, 4);
+    let rust_output = rust_run_pack(&input, algo, 2, 4);
     let (c_output, _) = c_run_pack(&mut input.clone(), algo, 2, 4);
-    assert_eq!(rust_output[..rust_output_length], c_output);
+    assert_eq!(rust_output, c_output);
 }
 
 #[test]
 fn bwlzh2_low_speed() {
     let input = vec![-1, -2, -3, 10, 20, 30];
     let algo = TNG_COMPRESS_ALGO_BWLZH2;
-    let (rust_output, rust_output_length) = rust_run_pack(&input, algo, 1, 4);
+    let rust_output = rust_run_pack(&input, algo, 1, 4);
     let (c_output, _) = c_run_pack(&mut input.clone(), algo, 1, 4);
-    assert_eq!(rust_output[..rust_output_length], c_output);
+    assert_eq!(rust_output, c_output);
 }

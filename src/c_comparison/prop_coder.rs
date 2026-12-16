@@ -12,13 +12,12 @@ use crate::{
 use proptest::prelude::*;
 use std::ffi::c_int;
 
-fn rust_run_pack(input: &[i32], algo: i32, natoms: usize, speed: usize) -> (Vec<u8>, usize) {
+fn rust_run_pack(input: &[i32], algo: i32, natoms: usize, speed: usize) -> Vec<u8> {
     let mut coder = Coder::default();
     let mut input = input.to_vec();
-    let mut length = input.len();
-    let mut speed = speed;
+    let length = input.len();
     coder
-        .pack_array(&mut input, &mut length, algo, 0, natoms, &mut speed)
+        .pack_array(&mut input, length, algo, 0, natoms, speed)
         .unwrap()
 }
 
@@ -147,8 +146,8 @@ fn assert_unpack_matches_c(vals: &[i32], algo: i32, speed: i32) -> Result<(), Te
 fn assert_pack_unpack_cross(vals: &[i32], algo: i32, speed: i32) -> Result<(), TestCaseError> {
     let natoms = (vals.len() / 3) as i32;
     let len = vals.len() as i32;
-    let (rust_packed, rust_packed_len) = rust_run_pack(vals, algo, vals.len() / 3, speed as usize);
-    let c_of_rust = c_run_unpack(&rust_packed[..rust_packed_len], len, algo, 0, natoms);
+    let rust_packed = rust_run_pack(vals, algo, vals.len() / 3, speed as usize);
+    let c_of_rust = c_run_unpack(&rust_packed, len, algo, 0, natoms);
     prop_assert_eq!(&c_of_rust, vals);
     let (c_packed, c_packed_len) = c_run_pack(&mut vals.to_vec(), algo, natoms, speed);
     let rust_of_c = rust_run_unpack(&c_packed[..c_packed_len as usize], len, algo, 0);
@@ -190,8 +189,8 @@ proptest! {
             prop_assume!(triplet_guard(&vals));
         }
         let (c_output, _c_length) = c_run_pack(&mut vals.clone(), algo, (vals.len() / 3) as c_int, speed as c_int);
-        let (rust_output, rust_output_length) = rust_run_pack(&vals, algo, vals.len() / 3, speed);
-        prop_assert_eq!(&rust_output[..rust_output_length], c_output);
+        let rust_output = rust_run_pack(&vals, algo, vals.len() / 3, speed);
+        prop_assert_eq!(rust_output, c_output);
     }
 }
 
@@ -204,8 +203,8 @@ proptest! {
     ) {
         let algo = TNG_COMPRESS_ALGO_POS_XTC3;
         let (c_output, _c_length) = c_run_pack(&mut vals.clone(), algo, (vals.len() / 3) as c_int, speed as c_int);
-        let (rust_output, rust_output_length) = rust_run_pack(&vals, algo, vals.len() / 3, speed);
-        prop_assert_eq!(&rust_output[..rust_output_length], c_output);
+        let rust_output = rust_run_pack(&vals, algo, vals.len() / 3, speed);
+        prop_assert_eq!(rust_output, c_output);
     }
 }
 
