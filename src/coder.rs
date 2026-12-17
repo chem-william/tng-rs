@@ -84,19 +84,22 @@ impl Coder {
     }
 
     // c version: Ptngc_pack_array
+    /// Pack the first `length` values of `input`.
+    ///
+    /// Returns `None` if the values can't be packed with the given `coding_parameter`.
     pub(crate) fn pack_array(
         &mut self,
         input: &mut [i32],
-        length: &mut usize,
+        length: usize,
         coding: i32,
         coding_parameter: i32,
         n_atoms: usize,
-        speed: &mut usize,
-    ) -> Option<(Vec<u8>, usize)> {
+        speed: usize,
+    ) -> Option<Vec<u8>> {
         match coding {
             TNG_COMPRESS_ALGO_BWLZH1 | TNG_COMPRESS_ALGO_BWLZH2 => {
-                let mut output = vec![0; 4 + bwlzh_get_buflen(*length)];
-                let n = *length;
+                let mut output = vec![0; 4 + bwlzh_get_buflen(length)];
+                let n = length;
                 let n_frames = n / n_atoms / 3;
                 let mut pval: Vec<u32> = vec![0; n];
 
@@ -129,14 +132,14 @@ impl Coder {
                     }
                 }
 
-                let mut output_len = if *speed >= 5 {
+                let output_len = if speed >= 5 {
                     bwlzh_compress(&pval, n, &mut output[4..])
                 } else {
                     bwlzh_compress_no_lz77(&pval, n, &mut output[4..])
                 };
-                output_len += 4;
+                output.truncate(4 + output_len);
 
-                Some((output, output_len))
+                Some(output)
             }
             TNG_COMPRESS_ALGO_POS_XTC3 => {
                 Some(ptngc_pack_array_xtc3(input, length, n_atoms, speed))
@@ -144,7 +147,7 @@ impl Coder {
             TNG_COMPRESS_ALGO_POS_XTC2 => Some(ptngc_pack_array_xtc2(self, input, length)),
             _ => {
                 // Allocate enough memory for output
-                let mut output = Vec::with_capacity(8 * *length);
+                let mut output = Vec::with_capacity(8 * length);
 
                 self.stat_numval = 0;
                 self.stat_overflow = 0;
@@ -153,12 +156,12 @@ impl Coder {
                     | TNG_COMPRESS_ALGO_POS_TRIPLET_INTRA
                     | TNG_COMPRESS_ALGO_POS_TRIPLET_ONETOONE => {
                         // Pack triplets
-                        let ntriplets = *length / 3;
+                        let ntriplets = length / 3;
                         // Determine max base and maxbits
                         let mut max_base = 1 << coding_parameter;
                         let mut maxbits = coding_parameter;
                         let mut intmax = 0;
-                        for item in input.iter().take(*length) {
+                        for item in input.iter().take(length) {
                             let s = positive_int(*item);
                             if s > intmax {
                                 intmax = s;
@@ -191,7 +194,7 @@ impl Coder {
                         }
                     }
                     _ => {
-                        for &item in input.iter().take(*length) {
+                        for &item in input.iter().take(length) {
                             if self.pack_stopbits_item(item, &mut output, coding_parameter) {
                                 return None;
                             }
@@ -199,9 +202,8 @@ impl Coder {
                     }
                 }
                 self.ptngc_pack_flush(&mut output);
-                let output_length = output.len();
 
-                Some((output, output_length))
+                Some(output)
             }
         }
     }

@@ -420,12 +420,12 @@ pub(crate) fn read_instruction(ptr: &mut &[u8], bitptr: &mut i32) -> i32 {
 pub(crate) fn ptngc_pack_array_xtc2(
     coder: &mut Coder,
     input: &mut [i32],
-    length: &mut usize,
-) -> (Vec<u8>, usize) {
-    let ntriplets = *length / 3;
+    length: usize,
+) -> Vec<u8> {
+    let ntriplets = length / 3;
     let mut maxint = [input[0], input[1], input[2]];
     let mut minint = [input[0], input[1], input[2]];
-    let mut output = Vec::with_capacity(8 * *length);
+    let mut output = Vec::with_capacity(8 * length);
     let mut has_large = 0;
     let mut has_large_ints = [0; 54]; // Large cache. Up to 18 large atoms
     let mut runlength = 0; // Initial runlength. "Stupidly" set to zero for simplicity and explicity
@@ -470,7 +470,7 @@ pub(crate) fn ptngc_pack_array_xtc2(
     // Find the largest value that is not large. Not large is half index of large
     let max_small = MAGIC[usize::try_from(small_index).expect("usize from u32")];
     let mut intmax = 0;
-    for item in &input[..*length] {
+    for item in &input[..length] {
         let s = positive_int(*item);
         if s > intmax && s < max_small {
             intmax = s;
@@ -1002,8 +1002,7 @@ pub(crate) fn ptngc_pack_array_xtc2(
     }
     coder.ptngc_pack_flush(&mut output);
 
-    let length = output.len();
-    (output, length)
+    output
 }
 
 // An almost identical implementation exists in xtc3.rs, but differs in how it writes
@@ -1149,9 +1148,8 @@ mod tests {
 
     fn run_case(mut data: Vec<i32>) -> Vec<u8> {
         let mut coder = Coder::default();
-        let mut length = data.len();
-        let (out, _) = ptngc_pack_array_xtc2(&mut coder, &mut data, &mut length);
-        out
+        let length = data.len();
+        ptngc_pack_array_xtc2(&mut coder, &mut data, length)
     }
 
     #[test]
