@@ -332,15 +332,15 @@ pub struct Trajectory {
     pub output_file: Option<File>,
 
     /// The endianness of the current computer
-    pub endianness: Endianness,
+    pub(crate) endianness: Endianness,
     /// Closure to swap 32 bit values to and from the endianness of the input file
-    pub input_swap32: Option<SwapFn32>,
+    pub(crate) input_swap32: Option<SwapFn32>,
     /// Closure to swap 64 bit values to and from the endianness of the input file
-    pub input_swap64: Option<SwapFn64>,
+    pub(crate) input_swap64: Option<SwapFn64>,
     /// Closure to swap 32 bit values to and from the endianness of the input file
-    pub output_swap32: Option<SwapFn32>,
+    pub(crate) output_swap32: Option<SwapFn32>,
     /// Closure to swap 64 bit values to and from the endianness of the output file
-    pub output_swap64: Option<SwapFn64>,
+    pub(crate) output_swap64: Option<SwapFn64>,
 
     /// Name of the program that produced this trajectory.
     pub first_program_name: String,
@@ -441,7 +441,7 @@ impl Trajectory {
     /// Return the host’s native endianness.
     ///
     /// Rust only supports little- and big-endian targets, so this is known at compile time.
-    pub fn detect_host_endianness() -> Endianness {
+    fn detect_host_endianness() -> Endianness {
         let endianness = if cfg!(target_endian = "little") {
             Endianness::Little
         } else {

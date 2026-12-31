@@ -8,7 +8,7 @@ use crate::{MAX_STR_LEN, TngError};
 
 /// Represents the byte order of multi-byte values
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum Endianness {
+pub(crate) enum Endianness {
     Little,
     Big,
 }
@@ -31,7 +31,7 @@ pub(crate) fn take_bytes<const N: usize>(buf: &mut &[u8]) -> [u8; N] {
 }
 
 /// Swaps the byte order of a 32-bit numerical variable to big endian
-pub fn swap_byte_order_big_endian_32(endianness: Endianness, raw: &mut u32) {
+pub(crate) fn swap_byte_order_big_endian_32(endianness: Endianness, raw: &mut u32) {
     match endianness {
         // Byte order is reversed
         Endianness::Little => {
@@ -43,7 +43,7 @@ pub fn swap_byte_order_big_endian_32(endianness: Endianness, raw: &mut u32) {
 }
 
 /// Swaps the byte order of a 64-bit numerical variable to big endian
-pub fn swap_byte_order_big_endian_64(endianness: Endianness, raw: &mut u64) {
+pub(crate) fn swap_byte_order_big_endian_64(endianness: Endianness, raw: &mut u64) {
     match endianness {
         // Byte order is reversed
         Endianness::Little => {
@@ -55,7 +55,7 @@ pub fn swap_byte_order_big_endian_64(endianness: Endianness, raw: &mut u64) {
 }
 
 /// Swaps the byte order of a 32-bit numerical variable to little endian
-pub fn swap_byte_order_little_endian_32(endianness: Endianness, raw: &mut u32) {
+pub(crate) fn swap_byte_order_little_endian_32(endianness: Endianness, raw: &mut u32) {
     match endianness {
         Endianness::Little => {
             // Already little‐endian; no action needed
@@ -68,7 +68,7 @@ pub fn swap_byte_order_little_endian_32(endianness: Endianness, raw: &mut u32) {
 }
 
 /// Swaps the byte order of a 64-bit numerical variable to little endian
-pub fn swap_byte_order_little_endian_64(endianness: Endianness, raw: &mut u64) {
+pub(crate) fn swap_byte_order_little_endian_64(endianness: Endianness, raw: &mut u64) {
     match endianness {
         // Already correct
         Endianness::Little => {}
