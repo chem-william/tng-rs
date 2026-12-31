@@ -440,30 +440,14 @@ impl Default for Trajectory {
 }
 
 impl Trajectory {
-    /// Detect the host’s native 32‐ and 64‐bit endianness and store the corresponding enum values.
+    /// Return the host’s native 32‐ and 64‐bit endianness.
     ///
-    /// # Panics
-    ///
-    /// Panics if unable to detect either the 32- or 64-bit endianness.
+    /// Rust only supports little- and big-endian targets, so this is known at compile time.
     pub fn detect_host_endianness() -> (Endianness32, Endianness64) {
-        let probe32: i32 = 0x0123_4567;
-        let first_byte32 = probe32.to_ne_bytes()[0];
-        let endianness32 = match first_byte32 {
-            0x01 => Endianness32::Big,
-            0x67 => Endianness32::Little,
-            0x45 => Endianness32::BytePairSwap,
-            _ => panic!("unable to detect host system 32-bit endianness"),
-        };
-
-        let probe64: i64 = 0x0123_4567_89AB_CDEF;
-        let first_byte64 = probe64.to_ne_bytes()[0];
-        let endianness64 = match first_byte64 {
-            0x01 => Endianness64::Big,
-            0xEF => Endianness64::Little,
-            0x89 => Endianness64::QuadSwap,
-            0x45 => Endianness64::BytePairSwap,
-            0x23 => Endianness64::ByteSwap,
-            _ => panic!("unable to detect host system 64-bit endianness"),
+        let (endianness32, endianness64) = if cfg!(target_endian = "little") {
+            (Endianness32::Little, Endianness64::Little)
+        } else {
+            (Endianness32::Big, Endianness64::Big)
         };
 
         debug!("Host system 32-bit endianness: {endianness32:?}");
