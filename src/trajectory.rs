@@ -6791,7 +6791,8 @@ impl Trajectory {
     /// C API: `tng_data_get_stride_length`.
     ///
     /// Get the stride length of a specific data (particle dependency does not matter) block,
-    /// either in the current frame set or of a specific frame
+    /// either in the current frame set or of a specific frame. If `frame` is negative, frame sets
+    /// are read from the current one onwards until the block is found.
     ///
     /// # Panics
     ///
@@ -6806,16 +6807,17 @@ impl Trajectory {
             new_frame = 0;
         }
 
-        self.frame_set_of_frame_find(new_frame)?;
+        if new_frame >= 0 {
+            self.frame_set_of_frame_find(new_frame)?;
+        }
 
         let orig_file_pos =
             u64::try_from(self.current_trajectory_frame_set_input_file_pos).expect("u64 from i64");
-        let stat = self.data_find(match_block_id);
 
-        let (is_particle_data, data) = if let Some(stat) = stat {
-            (false, stat)
-        } else if let Some(stat) = self.particle_data_find(match_block_id) {
-            (true, stat)
+        let data = if let Some(data) = self.data_find(match_block_id) {
+            data
+        } else if let Some(data) = self.particle_data_find(match_block_id) {
+            data
         } else {
             let mut stat =
                 self.frame_set_read_current_only_data_from_block_id(USE_HASH, match_block_id);
@@ -6836,28 +6838,19 @@ impl Trajectory {
                 return Err(stat.expect_err("we just checked that it was an error"));
             }
 
-            if let Some(stat) = self.data_find(match_block_id) {
-                (false, stat)
-            } else if let Some(stat) = self.particle_data_find(match_block_id) {
-                (true, stat)
+            if let Some(data) = self.data_find(match_block_id) {
+                data
+            } else if let Some(data) = self.particle_data_find(match_block_id) {
+                data
             } else {
                 self.reread_frame_set_at_file_pos(orig_file_pos)?;
                 return Err(TngError::Constraint(String::new()));
             }
         };
 
-        if is_particle_data {
-            return Ok(data.stride_length);
-        }
-        // From c code:
-        // Possible bug here
-        //    else
-        //    {
-        //        *stride_length = data->stride_length;
-        //    }
         self.reread_frame_set_at_file_pos(orig_file_pos)?;
 
-        Err(TngError::NotFound(String::new()))
+        Ok(data.stride_length)
     }
 
     /// High-level function for opening and initializing a TNG trajectory
@@ -9572,6 +9565,31 @@ mod tests {
         traj.molecule_cnt_set(molecule_idx, 1);
         traj.file_headers_write(false).unwrap();
         (traj, path)
+    }
+
+    #[test]
+    fn data_get_stride_length_handles_non_particle_data_and_negative_frames() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("test_files")
+            .join("argon_npt_compressed.tng");
+        let mut traj = Trajectory::new();
+        traj.util_trajectory_open(&path, 'r').unwrap();
+
+        // The box shape is not particle data. A negative frame means no specific frame, and must
+        // also work once a frame set has been read.
+        let mut file_positions = Vec::new();
+        for frame in [-1, 0, -1] {
+            for block_id in [BlockID::TrajPositions, BlockID::TrajBoxShape] {
+                let stride_length = traj.data_get_stride_length(block_id, frame).unwrap();
+                assert_eq!(stride_length, 5000, "{block_id:?} at frame {frame}");
+                file_positions.push(traj.get_input_file_position());
+            }
+        }
+        // The file is always left right after the header of the current frame set.
+        assert!(
+            file_positions.windows(2).all(|pair| pair[0] == pair[1]),
+            "{file_positions:?}"
+        );
     }
 
     fn f64_bytes(values: &[f64]) -> Vec<u8> {
