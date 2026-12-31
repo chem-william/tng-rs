@@ -32,7 +32,7 @@ impl Atom {
             .expect("init input_file");
         self.id = utils::read_i64(
             inp_file,
-            trajectory_data.endianness64,
+            trajectory_data.endianness,
             trajectory_data.input_swap64,
             hasher.as_deref_mut(),
         );

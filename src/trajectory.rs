@@ -331,10 +331,8 @@ pub struct Trajectory {
     /// Open handle to the output file (None until opened).
     pub output_file: Option<File>,
 
-    /// The endianness of 32 bit values of the current computer
-    pub endianness32: Endianness,
-    /// The endianness of 64 bit values of the current computer
-    pub endianness64: Endianness,
+    /// The endianness of the current computer
+    pub endianness: Endianness,
     /// Closure to swap 32 bit values to and from the endianness of the input file
     pub input_swap32: Option<SwapFn32>,
     /// Closure to swap 64 bit values to and from the endianness of the input file
@@ -440,34 +438,33 @@ impl Default for Trajectory {
 }
 
 impl Trajectory {
-    /// Return the host’s native 32‐ and 64‐bit endianness.
+    /// Return the host’s native endianness.
     ///
     /// Rust only supports little- and big-endian targets, so this is known at compile time.
-    pub fn detect_host_endianness() -> (Endianness, Endianness) {
-        let (endianness32, endianness64) = if cfg!(target_endian = "little") {
-            (Endianness::Little, Endianness::Little)
+    pub fn detect_host_endianness() -> Endianness {
+        let endianness = if cfg!(target_endian = "little") {
+            Endianness::Little
         } else {
-            (Endianness::Big, Endianness::Big)
+            Endianness::Big
         };
 
-        debug!("Host system 32-bit endianness: {endianness32:?}");
-        debug!("Host system 64-bit endianness: {endianness64:?}");
+        debug!("Host system endianness: {endianness:?}");
 
-        (endianness32, endianness64)
+        endianness
     }
 
     /// C API: `tng_trajectory_init`.
     ///
     /// # Panics
     ///
-    /// Panics if the system clock is before `UNIX_EPOCH` or if host endianness cannot be detected.
+    /// Panics if the system clock is before `UNIX_EPOCH`.
     pub fn new() -> Self {
         let time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("able to get time since UNIX_EPOCH")
             .as_secs();
 
-        let (endianness32, endianness64) = Trajectory::detect_host_endianness();
+        let endianness = Trajectory::detect_host_endianness();
 
         Trajectory {
             input_file_path: None,
@@ -476,8 +473,7 @@ impl Trajectory {
 
             output_file_path: None,
             output_file: None,
-            endianness32,
-            endianness64,
+            endianness,
             input_swap32: None,
             input_swap64: None,
             output_swap32: None,
@@ -900,15 +896,11 @@ impl Trajectory {
             if header_contents_size_bytes[0] != 0 && header_contents_size_bytes[7] == 0 {
                 // If the architecture endianess is little endian no byte swap will be needed.
                 // Otherwise use the functions to swap to little endian
-                if self.endianness32 == Endianness::Little {
+                if self.endianness == Endianness::Little {
                     self.input_swap32 = None;
-                } else {
-                    self.input_swap32 = Some(utils::swap_byte_order_little_endian_32);
-                }
-
-                if self.endianness64 == Endianness::Little {
                     self.input_swap64 = None;
                 } else {
+                    self.input_swap32 = Some(utils::swap_byte_order_little_endian_32);
                     self.input_swap64 = Some(utils::swap_byte_order_little_endian_64);
                 }
             }
@@ -916,32 +908,28 @@ impl Trajectory {
             else {
                 // If the architecture endianness is big endian no byte swap
                 // will be needed. Otherwise use the functions to swap to big endian
-                if self.endianness32 == Endianness::Big {
+                if self.endianness == Endianness::Big {
                     self.input_swap32 = None;
-                } else {
-                    self.input_swap32 = Some(utils::swap_byte_order_big_endian_32);
-                }
-
-                if self.endianness64 == Endianness::Big {
                     self.input_swap64 = None;
                 } else {
+                    self.input_swap32 = Some(utils::swap_byte_order_big_endian_32);
                     self.input_swap64 = Some(utils::swap_byte_order_big_endian_64);
                 }
             }
         }
 
         if let Some(swap_fn) = self.input_swap64 {
-            swap_fn(self.endianness64, &mut block.header_contents_size);
+            swap_fn(self.endianness, &mut block.header_contents_size);
         }
 
         let inp_file = self.input_file.as_mut().expect("init input_file");
 
         block.block_contents_size =
-            utils::read_u64(inp_file, self.endianness64, self.input_swap64, None);
+            utils::read_u64(inp_file, self.endianness, self.input_swap64, None);
 
         block.id = BlockID::from_u64(utils::read_u64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             None,
         ));
@@ -949,7 +937,7 @@ impl Trajectory {
 
         block.name = Some(utils::fread_str(inp_file, None));
 
-        block.version = utils::read_u64(inp_file, self.endianness64, self.input_swap64, None);
+        block.version = utils::read_u64(inp_file, self.endianness, self.input_swap64, None);
 
         let new_pos: u64 = (i128::from(start_pos) + i128::from(block.header_contents_size))
             .try_into()
@@ -990,13 +978,13 @@ impl Trajectory {
         let inp_file = self.input_file.as_mut().expect("init input_file");
         self.current_trajectory_frame_set.first_frame = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
         self.current_trajectory_frame_set.n_frames = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
@@ -1015,7 +1003,7 @@ impl Trajectory {
             for i in 0..self.molecules.len() {
                 let mol_count = utils::read_i64(
                     inp_file,
-                    self.endianness64,
+                    self.endianness,
                     self.input_swap64,
                     hasher.as_mut(),
                 );
@@ -1032,41 +1020,41 @@ impl Trajectory {
 
         self.current_trajectory_frame_set.next_frame_set_file_pos = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
         self.current_trajectory_frame_set.prev_frame_set_file_pos = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
         self.current_trajectory_frame_set
             .medium_stride_next_frame_set_file_pos = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
         self.current_trajectory_frame_set
             .medium_stride_prev_frame_set_file_pos = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
         self.current_trajectory_frame_set
             .long_stride_next_frame_set_file_pos = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
         self.current_trajectory_frame_set
             .long_stride_prev_frame_set_file_pos = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
@@ -1074,13 +1062,13 @@ impl Trajectory {
         if block.version >= 3 {
             self.current_trajectory_frame_set.first_frame_time = utils::read_f64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_mut(),
             );
             self.time_per_frame = utils::read_f64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_mut(),
             );
@@ -1150,13 +1138,13 @@ impl Trajectory {
 
         mapping.num_first_particle = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
         mapping.n_particles = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
@@ -1172,7 +1160,7 @@ impl Trajectory {
             for i in 0..mapping.n_particles as usize {
                 mapping.real_particle_numbers[i] = utils::read_i64(
                     inp_file,
-                    self.endianness64,
+                    self.endianness,
                     self.input_swap64,
                     hasher.as_mut(),
                 );
@@ -1256,7 +1244,7 @@ impl Trajectory {
         utils::write_i64(
             out_file,
             mapping.num_first_particle,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -1264,7 +1252,7 @@ impl Trajectory {
         utils::write_i64(
             out_file,
             mapping.n_particles,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -1276,7 +1264,7 @@ impl Trajectory {
             utils::write_i64(
                 out_file,
                 mapping.real_particle_numbers[usize::try_from(i).expect("usize from i64")],
-                self.endianness64,
+                self.endianness,
                 self.output_swap64,
                 hasher.as_mut(),
             );
@@ -1317,20 +1305,20 @@ impl Trajectory {
 
         self.time = utils::read_u64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
         self.var_num_atoms = utils::read_bool_le_bytes(inp_file, hasher.as_mut());
         self.frame_set_n_frames = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
         self.first_trajectory_frame_set_input_file_pos = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
@@ -1339,21 +1327,21 @@ impl Trajectory {
             self.first_trajectory_frame_set_input_file_pos;
         self.last_trajectory_frame_set_input_file_pos = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
 
         self.medium_stride_length = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
 
         self.long_stride_length = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
@@ -1361,7 +1349,7 @@ impl Trajectory {
         if block.version >= 3 {
             self.distance_unit_exponential = utils::read_i64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_mut(),
             );
@@ -1406,7 +1394,7 @@ impl Trajectory {
 
         let n_molecules = utils::read_i64(
             self.input_file.as_mut().expect("init input_file"),
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_mut(),
         );
@@ -1424,14 +1412,14 @@ impl Trajectory {
             let mut molecule = Molecule::new();
             molecule.id = utils::read_i64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_mut(),
             );
             molecule.name = utils::fread_str(inp_file, hasher.as_mut());
             molecule.quaternary_str = utils::read_i64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_mut(),
             );
@@ -1439,7 +1427,7 @@ impl Trajectory {
             if !self.var_num_atoms {
                 let count = utils::read_i64(
                     inp_file,
-                    self.endianness64,
+                    self.endianness,
                     self.input_swap64,
                     hasher.as_mut(),
                 );
@@ -1448,19 +1436,19 @@ impl Trajectory {
 
             let n_chains = utils::read_i64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_mut(),
             );
             let n_residues = utils::read_i64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_mut(),
             );
             let n_atoms = utils::read_i64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_mut(),
             );
@@ -1585,7 +1573,7 @@ impl Trajectory {
             let inp_file = self.input_file.as_mut().expect("init input_file");
             let n_bonds = utils::read_i64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_mut(),
             );
@@ -1594,13 +1582,13 @@ impl Trajectory {
                 let bond = Bond {
                     from_atom_id: utils::read_i64(
                         inp_file,
-                        self.endianness64,
+                        self.endianness,
                         self.input_swap64,
                         hasher.as_mut(),
                     ),
                     to_atom_id: utils::read_i64(
                         inp_file,
-                        self.endianness64,
+                        self.endianness,
                         self.input_swap64,
                         hasher.as_mut(),
                     ),
@@ -1652,13 +1640,13 @@ impl Trajectory {
         }
         block_meta_info.n_values = utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_deref_mut(),
         );
         block_meta_info.codec_id = Compression::from_i64(utils::read_i64(
             inp_file,
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             hasher.as_deref_mut(),
         ));
@@ -1668,7 +1656,7 @@ impl Trajectory {
         } else {
             utils::read_f64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_deref_mut(),
             )
@@ -1678,13 +1666,13 @@ impl Trajectory {
             if block_meta_info.sparse_data != 0 {
                 block_meta_info.first_frame_with_data = utils::read_i64(
                     inp_file,
-                    self.endianness64,
+                    self.endianness,
                     self.input_swap64,
                     hasher.as_deref_mut(),
                 );
                 block_meta_info.stride_length = utils::read_i64(
                     inp_file,
-                    self.endianness64,
+                    self.endianness,
                     self.input_swap64,
                     hasher.as_deref_mut(),
                 );
@@ -1706,12 +1694,12 @@ impl Trajectory {
         if block_meta_info.dependency & PARTICLE_DEPENDENT != 0 {
             block_meta_info.num_first_particle = utils::read_i64(
                 inp_file,
-                self.endianness64,
+                self.endianness,
                 self.input_swap64,
                 hasher.as_deref_mut(),
             );
             block_meta_info.block_n_particles =
-                utils::read_i64(inp_file, self.endianness64, self.input_swap64, hasher);
+                utils::read_i64(inp_file, self.endianness, self.input_swap64, hasher);
         } else {
             block_meta_info.num_first_particle = -1;
             block_meta_info.block_n_particles = 0;
@@ -2207,7 +2195,7 @@ impl Trajectory {
                                 .0
                             {
                                 let mut val = u32::from_ne_bytes(*chunk);
-                                input_swap32(self.endianness32, &mut val);
+                                input_swap32(self.endianness, &mut val);
 
                                 *chunk = val.to_ne_bytes();
                             }
@@ -2223,7 +2211,7 @@ impl Trajectory {
                                 .0
                             {
                                 let mut val = u64::from_ne_bytes(*chunk);
-                                input_swap64(self.endianness64, &mut val);
+                                input_swap64(self.endianness, &mut val);
 
                                 *chunk = val.to_ne_bytes();
                             }
@@ -2517,21 +2505,21 @@ impl Trajectory {
         utils::write_u64(
             out_file,
             block.header_contents_size,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             None,
         );
         utils::write_u64(
             out_file,
             block.block_contents_size,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             None,
         );
         utils::write_u64(
             out_file,
             block.id as u64,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             None,
         );
@@ -2547,7 +2535,7 @@ impl Trajectory {
         utils::write_u64(
             out_file,
             block.version,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             None,
         );
@@ -2586,7 +2574,7 @@ impl Trajectory {
         utils::write_u64(
             out_file,
             self.time,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2594,42 +2582,42 @@ impl Trajectory {
         utils::write_i64(
             out_file,
             self.frame_set_n_frames,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
         utils::write_i64(
             out_file,
             self.first_trajectory_frame_set_output_file_pos,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
         utils::write_i64(
             out_file,
             self.last_trajectory_frame_set_output_file_pos,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
         utils::write_i64(
             out_file,
             self.medium_stride_length,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
         utils::write_i64(
             out_file,
             self.long_stride_length,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
         utils::write_i64(
             out_file,
             self.distance_unit_exponential,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2663,7 +2651,7 @@ impl Trajectory {
         utils::write_i64(
             out_file,
             i64::try_from(self.molecules.len()).expect("i64 from usize"),
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2672,7 +2660,7 @@ impl Trajectory {
             utils::write_i64(
                 out_file,
                 molecule.id,
-                self.endianness64,
+                self.endianness,
                 self.output_swap64,
                 hasher.as_mut(),
             );
@@ -2680,7 +2668,7 @@ impl Trajectory {
             utils::write_i64(
                 out_file,
                 molecule.quaternary_str,
-                self.endianness64,
+                self.endianness,
                 self.output_swap64,
                 hasher.as_mut(),
             );
@@ -2689,7 +2677,7 @@ impl Trajectory {
                 utils::write_i64(
                     out_file,
                     *mol_count,
-                    self.endianness64,
+                    self.endianness,
                     self.output_swap64,
                     hasher.as_mut(),
                 );
@@ -2702,7 +2690,7 @@ impl Trajectory {
                 utils::write_i64(
                     out_file,
                     i64::try_from(count).expect("i64 from usize"),
-                    self.endianness64,
+                    self.endianness,
                     self.output_swap64,
                     hasher.as_mut(),
                 );
@@ -2713,7 +2701,7 @@ impl Trajectory {
                     utils::write_u64(
                         out_file,
                         chain.id,
-                        self.endianness64,
+                        self.endianness,
                         self.output_swap64,
                         hasher.as_mut(),
                     );
@@ -2721,7 +2709,7 @@ impl Trajectory {
                     utils::write_u64(
                         out_file,
                         u64::try_from(chain.residues.len()).expect("u64 from usize"),
-                        self.endianness64,
+                        self.endianness,
                         self.output_swap64,
                         hasher.as_mut(),
                     );
@@ -2729,7 +2717,7 @@ impl Trajectory {
                         utils::write_u64(
                             out_file,
                             residue.id,
-                            self.endianness64,
+                            self.endianness,
                             self.output_swap64,
                             hasher.as_mut(),
                         );
@@ -2737,7 +2725,7 @@ impl Trajectory {
                         utils::write_u64(
                             out_file,
                             u64::try_from(residue.atoms.len()).expect("u64 from usize"),
-                            self.endianness64,
+                            self.endianness,
                             self.output_swap64,
                             hasher.as_mut(),
                         );
@@ -2746,7 +2734,7 @@ impl Trajectory {
                             utils::write_i64(
                                 out_file,
                                 atom.id,
-                                self.endianness64,
+                                self.endianness,
                                 self.output_swap64,
                                 hasher.as_mut(),
                             );
@@ -2760,7 +2748,7 @@ impl Trajectory {
                     utils::write_u64(
                         out_file,
                         residue.id,
-                        self.endianness64,
+                        self.endianness,
                         self.output_swap64,
                         hasher.as_mut(),
                     );
@@ -2768,7 +2756,7 @@ impl Trajectory {
                     utils::write_u64(
                         out_file,
                         u64::try_from(residue.atoms.len()).expect("u64 from usize"),
-                        self.endianness64,
+                        self.endianness,
                         self.output_swap64,
                         hasher.as_mut(),
                     );
@@ -2776,7 +2764,7 @@ impl Trajectory {
                         utils::write_i64(
                             out_file,
                             atom.id,
-                            self.endianness64,
+                            self.endianness,
                             self.output_swap64,
                             hasher.as_mut(),
                         );
@@ -2789,7 +2777,7 @@ impl Trajectory {
                     utils::write_i64(
                         out_file,
                         atom.id,
-                        self.endianness64,
+                        self.endianness,
                         self.output_swap64,
                         hasher.as_mut(),
                     );
@@ -2801,7 +2789,7 @@ impl Trajectory {
             utils::write_i64(
                 out_file,
                 i64::try_from(molecule.bonds.len()).expect("i64 from usize"),
-                self.endianness64,
+                self.endianness,
                 self.output_swap64,
                 hasher.as_mut(),
             );
@@ -2810,14 +2798,14 @@ impl Trajectory {
                 utils::write_i64(
                     out_file,
                     bond.from_atom_id,
-                    self.endianness64,
+                    self.endianness,
                     self.output_swap64,
                     hasher.as_mut(),
                 );
                 utils::write_i64(
                     out_file,
                     bond.to_atom_id,
-                    self.endianness64,
+                    self.endianness,
                     self.output_swap64,
                     hasher.as_mut(),
                 );
@@ -2867,7 +2855,7 @@ impl Trajectory {
         utils::write_i64(
             out_file,
             self.current_trajectory_frame_set.first_frame,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2875,7 +2863,7 @@ impl Trajectory {
         utils::write_i64(
             out_file,
             self.current_trajectory_frame_set.n_frames,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2887,7 +2875,7 @@ impl Trajectory {
                 utils::write_i64(
                     out_file,
                     mol_count,
-                    self.endianness64,
+                    self.endianness,
                     self.output_swap64,
                     hasher.as_mut(),
                 );
@@ -2896,7 +2884,7 @@ impl Trajectory {
         utils::write_i64(
             out_file,
             self.current_trajectory_frame_set.next_frame_set_file_pos,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2904,7 +2892,7 @@ impl Trajectory {
         utils::write_i64(
             out_file,
             self.current_trajectory_frame_set.prev_frame_set_file_pos,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2913,7 +2901,7 @@ impl Trajectory {
             out_file,
             self.current_trajectory_frame_set
                 .medium_stride_next_frame_set_file_pos,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2922,7 +2910,7 @@ impl Trajectory {
             out_file,
             self.current_trajectory_frame_set
                 .medium_stride_prev_frame_set_file_pos,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2931,7 +2919,7 @@ impl Trajectory {
             out_file,
             self.current_trajectory_frame_set
                 .long_stride_next_frame_set_file_pos,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2940,7 +2928,7 @@ impl Trajectory {
             out_file,
             self.current_trajectory_frame_set
                 .long_stride_prev_frame_set_file_pos,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2948,7 +2936,7 @@ impl Trajectory {
         utils::write_f64(
             out_file,
             self.current_trajectory_frame_set.first_frame_time,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -2956,7 +2944,7 @@ impl Trajectory {
         utils::write_f64(
             out_file,
             self.time_per_frame,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -3494,14 +3482,14 @@ impl Trajectory {
         utils::write_i64(
             out_file,
             cloned_data.n_values_per_frame,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
         utils::write_u64(
             out_file,
             cloned_data.codec_id as u64,
-            self.endianness64,
+            self.endianness,
             self.output_swap64,
             hasher.as_mut(),
         );
@@ -3510,7 +3498,7 @@ impl Trajectory {
             utils::write_f64(
                 out_file,
                 cloned_data.compression_multiplier,
-                self.endianness64,
+                self.endianness,
                 self.output_swap64,
                 hasher.as_mut(),
             );
@@ -3524,14 +3512,14 @@ impl Trajectory {
             utils::write_i64(
                 out_file,
                 cloned_data.first_frame_with_data,
-                self.endianness64,
+                self.endianness,
                 self.output_swap64,
                 hasher.as_mut(),
             );
             utils::write_i64(
                 out_file,
                 stride_length,
-                self.endianness64,
+                self.endianness,
                 self.output_swap64,
                 hasher.as_mut(),
             );
@@ -3541,14 +3529,14 @@ impl Trajectory {
             utils::write_i64(
                 out_file,
                 num_first_particle,
-                self.endianness64,
+                self.endianness,
                 self.output_swap64,
                 hasher.as_mut(),
             );
             utils::write_i64(
                 out_file,
                 n_particles,
-                self.endianness64,
+                self.endianness,
                 self.output_swap64,
                 hasher.as_mut(),
             );
@@ -3605,7 +3593,7 @@ impl Trajectory {
 
                                     for chunk in contents.as_chunks_mut::<4>().0 {
                                         let mut val = u32::from_ne_bytes(*chunk);
-                                        output_swap32(self.endianness32, &mut val);
+                                        output_swap32(self.endianness, &mut val);
 
                                         *chunk = val.to_ne_bytes();
                                     }
@@ -3623,7 +3611,7 @@ impl Trajectory {
 
                                         let mut new_bits = val.to_bits();
                                         if let Some(output_swap32) = self.output_swap32 {
-                                            output_swap32(self.endianness32, &mut new_bits);
+                                            output_swap32(self.endianness, &mut new_bits);
                                         }
                                         *chunk = new_bits.to_ne_bytes();
                                     }
@@ -3637,7 +3625,7 @@ impl Trajectory {
 
                                 for chunk in contents.as_chunks_mut::<8>().0 {
                                     let mut val = u64::from_ne_bytes(*chunk);
-                                    output_swap64(self.endianness64, &mut val);
+                                    output_swap64(self.endianness, &mut val);
 
                                     *chunk = val.to_ne_bytes();
                                 }
@@ -3650,7 +3638,7 @@ impl Trajectory {
 
                                     for chunk in contents.as_chunks_mut::<8>().0 {
                                         let mut val = u64::from_ne_bytes(*chunk);
-                                        output_swap64(self.endianness64, &mut val);
+                                        output_swap64(self.endianness, &mut val);
 
                                         *chunk = val.to_ne_bytes();
                                     }
@@ -3668,7 +3656,7 @@ impl Trajectory {
 
                                         let mut new_bits = val.to_bits();
                                         if let Some(output_swap64) = self.output_swap64 {
-                                            output_swap64(self.endianness64, &mut new_bits);
+                                            output_swap64(self.endianness, &mut new_bits);
                                         }
                                         *chunk = new_bits.to_ne_bytes();
                                     }
@@ -3774,7 +3762,7 @@ impl Trajectory {
                 utils::write_u64(
                     file,
                     block.block_contents_size,
-                    self.endianness64,
+                    self.endianness,
                     self.output_swap64,
                     None,
                 );
@@ -4026,7 +4014,7 @@ impl Trajectory {
             .current_trajectory_frame_set_output_file_pos
             .cast_unsigned();
         if let Some(swap_fn) = self.input_swap64 {
-            swap_fn(self.endianness64, &mut pos);
+            swap_fn(self.endianness, &mut pos);
         }
         let pos_bytes = pos.to_ne_bytes();
 
@@ -6305,7 +6293,7 @@ impl Trajectory {
         }
 
         let inp_file = self.input_file.as_mut().expect("init input_file");
-        let frame = utils::read_i64(inp_file, self.endianness64, self.input_swap64, None);
+        let frame = utils::read_i64(inp_file, self.endianness, self.input_swap64, None);
 
         inp_file.seek(SeekFrom::Start(file_pos))?;
         Ok(frame)
@@ -6343,8 +6331,8 @@ impl Trajectory {
         }
 
         let inp_file = self.input_file.as_mut().expect("init input_file");
-        let first_frame = utils::read_i64(inp_file, self.endianness64, self.input_swap64, None);
-        let n_frames = utils::read_i64(inp_file, self.endianness64, self.input_swap64, None);
+        let first_frame = utils::read_i64(inp_file, self.endianness, self.input_swap64, None);
+        let n_frames = utils::read_i64(inp_file, self.endianness, self.input_swap64, None);
         inp_file.seek(SeekFrom::Start(file_pos))?;
 
         Ok(first_frame + n_frames)
@@ -6724,7 +6712,7 @@ impl Trajectory {
         utils::write_u64(
             output_file,
             u64::try_from(pos).expect("u64 from i64"),
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             None,
         );
@@ -6733,7 +6721,7 @@ impl Trajectory {
         utils::write_u64(
             output_file,
             u64::try_from(pos).expect("u64 from i64"),
-            self.endianness64,
+            self.endianness,
             self.input_swap64,
             None,
         );
@@ -7555,7 +7543,7 @@ impl Trajectory {
                 self.current_trajectory_frame_set
                     .medium_stride_prev_frame_set_file_pos = utils::read_i64(
                     self.input_file.as_mut().expect("init input_file"),
-                    self.endianness64,
+                    self.endianness,
                     self.input_swap64,
                     None,
                 );
@@ -7595,7 +7583,7 @@ impl Trajectory {
                         self.current_trajectory_frame_set
                             .long_stride_prev_frame_set_file_pos = utils::read_i64(
                             self.input_file.as_mut().expect("init input_file"),
-                            self.endianness64,
+                            self.endianness,
                             self.input_swap64,
                             None,
                         );
@@ -8791,8 +8779,7 @@ impl Trajectory {
         dest.molecule_cnt_list = Vec::new();
         dest.n_particles = self.n_particles;
 
-        dest.endianness32 = self.endianness32;
-        dest.endianness64 = self.endianness64;
+        dest.endianness = self.endianness;
         dest.input_swap32 = self.input_swap32;
         dest.input_swap64 = self.input_swap64;
         dest.output_swap32 = self.output_swap32;
