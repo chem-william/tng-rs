@@ -23,11 +23,11 @@ include = [
 bench = []
 
 [dependencies]
-flate2 = "1.1.11"
+flate2 = "1.2.0"
 log = "0.4.35"
-thiserror = "2.0.21"
+thiserror = "2.0.28"
 md-5 = "0.11.0"
-zerocopy = { version = "0.8.63", features = ["derive"] }
+zerocopy = { version = "0.8.66", features = ["derive"] }
 
 [build-dependencies]
 cc = "1.11.2"
@@ -36,10 +36,10 @@ cc = "1.11.2"
 assert_approx_eq = "1.1.0"
 criterion = "0.8.2"
 tempfile = "3.27.0"
-env_logger = "0.11.11"
-libc = "0.2.191"
+env_logger = "0.11.13"
+libc = "0.2.192"
 proptest = "1.12.0"
-rand = "0.10.4"
+rand = "0.10.5"
 
 [[bin]]
 name = "bench_compress"
