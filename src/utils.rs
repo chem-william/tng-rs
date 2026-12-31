@@ -6,22 +6,15 @@ use md5::{Digest, Md5};
 
 use crate::{MAX_STR_LEN, TngError};
 
-/// Represents the endianness of 32 bit values
+/// Represents the byte order of multi-byte values
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum Endianness32 {
+pub enum Endianness {
     Little,
     Big,
 }
 
-/// Represents the endianness of 32 bit values
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum Endianness64 {
-    Little,
-    Big,
-}
-
-pub(crate) type SwapFn32 = fn(Endianness32, &mut u32);
-pub(crate) type SwapFn64 = fn(Endianness64, &mut u64);
+pub(crate) type SwapFn32 = fn(Endianness, &mut u32);
+pub(crate) type SwapFn64 = fn(Endianness, &mut u64);
 
 /// Splits the first `N` bytes off `buf` and advances it past them.
 ///
@@ -38,36 +31,36 @@ pub(crate) fn take_bytes<const N: usize>(buf: &mut &[u8]) -> [u8; N] {
 }
 
 /// Swaps the byte order of a 32-bit numerical variable to big endian
-pub fn swap_byte_order_big_endian_32(endianness: Endianness32, raw: &mut u32) {
+pub fn swap_byte_order_big_endian_32(endianness: Endianness, raw: &mut u32) {
     match endianness {
         // Byte order is reversed
-        Endianness32::Little => {
+        Endianness::Little => {
             *raw = raw.swap_bytes();
         }
         // Already correct
-        Endianness32::Big => {}
+        Endianness::Big => {}
     }
 }
 
 /// Swaps the byte order of a 64-bit numerical variable to big endian
-pub fn swap_byte_order_big_endian_64(endianness: Endianness64, raw: &mut u64) {
+pub fn swap_byte_order_big_endian_64(endianness: Endianness, raw: &mut u64) {
     match endianness {
         // Byte order is reversed
-        Endianness64::Little => {
+        Endianness::Little => {
             *raw = raw.swap_bytes();
         }
         // Already correct
-        Endianness64::Big => {}
+        Endianness::Big => {}
     }
 }
 
 /// Swaps the byte order of a 32-bit numerical variable to little endian
-pub fn swap_byte_order_little_endian_32(endianness: Endianness32, raw: &mut u32) {
+pub fn swap_byte_order_little_endian_32(endianness: Endianness, raw: &mut u32) {
     match endianness {
-        Endianness32::Little => {
+        Endianness::Little => {
             // Already little‐endian; no action needed
         }
-        Endianness32::Big => {
+        Endianness::Big => {
             // Reverse all bytes: 0xAABBCCDD → 0xDDCCBBAA
             *raw = raw.swap_bytes();
         }
@@ -75,12 +68,12 @@ pub fn swap_byte_order_little_endian_32(endianness: Endianness32, raw: &mut u32)
 }
 
 /// Swaps the byte order of a 64-bit numerical variable to little endian
-pub fn swap_byte_order_little_endian_64(endianness: Endianness64, raw: &mut u64) {
+pub fn swap_byte_order_little_endian_64(endianness: Endianness, raw: &mut u64) {
     match endianness {
         // Already correct
-        Endianness64::Little => {}
+        Endianness::Little => {}
         // Byte order is reversed
-        Endianness64::Big => *raw = raw.swap_bytes(),
+        Endianness::Big => *raw = raw.swap_bytes(),
     }
 }
 
@@ -108,7 +101,7 @@ pub fn read_u8(input_file: &mut File, hasher: Option<&mut Md5>) -> u8 {
 
 pub fn read_u64(
     input_file: &mut File,
-    endianness: Endianness64,
+    endianness: Endianness,
     input_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) -> u64 {
@@ -123,7 +116,7 @@ pub fn read_u64(
 
 pub fn read_i64(
     input_file: &mut File,
-    endianness: Endianness64,
+    endianness: Endianness,
     input_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) -> i64 {
@@ -135,7 +128,7 @@ pub fn read_i64(
 
 pub fn read_f64(
     input_file: &mut File,
-    endianness: Endianness64,
+    endianness: Endianness,
     input_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) -> f64 {
@@ -238,7 +231,7 @@ pub fn fread_str<R: Read>(input_file: &mut R, hasher: Option<&mut Md5>) -> Strin
 pub fn write_u64(
     output_file: &mut File,
     src: u64,
-    endianness: Endianness64,
+    endianness: Endianness,
     output_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) {
@@ -259,7 +252,7 @@ pub fn write_u64(
 pub fn write_i64(
     output_file: &mut File,
     src: i64,
-    endianness: Endianness64,
+    endianness: Endianness,
     output_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) {
@@ -285,7 +278,7 @@ pub fn write_i64(
 pub fn write_f64(
     output_file: &mut File,
     src: f64,
-    endianness: Endianness64,
+    endianness: Endianness,
     output_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) {

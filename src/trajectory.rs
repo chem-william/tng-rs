@@ -29,7 +29,7 @@ use crate::molecule::Molecule;
 use crate::particle_mapping::ParticleMapping;
 use crate::residue::Residue;
 use crate::trajectory_frame_set::TrajectoryFrameSet;
-use crate::utils::{Endianness32, Endianness64, SwapFn32, SwapFn64, bounded_len};
+use crate::utils::{Endianness, SwapFn32, SwapFn64, bounded_len};
 use crate::{FRAME_DEPENDENT, MAX_STR_LEN, PARTICLE_DEPENDENT, utils};
 use core::panic;
 use std::fs::File;
@@ -332,9 +332,9 @@ pub struct Trajectory {
     pub output_file: Option<File>,
 
     /// The endianness of 32 bit values of the current computer
-    pub endianness32: Endianness32,
+    pub endianness32: Endianness,
     /// The endianness of 64 bit values of the current computer
-    pub endianness64: Endianness64,
+    pub endianness64: Endianness,
     /// Closure to swap 32 bit values to and from the endianness of the input file
     pub input_swap32: Option<SwapFn32>,
     /// Closure to swap 64 bit values to and from the endianness of the input file
@@ -443,11 +443,11 @@ impl Trajectory {
     /// Return the host’s native 32‐ and 64‐bit endianness.
     ///
     /// Rust only supports little- and big-endian targets, so this is known at compile time.
-    pub fn detect_host_endianness() -> (Endianness32, Endianness64) {
+    pub fn detect_host_endianness() -> (Endianness, Endianness) {
         let (endianness32, endianness64) = if cfg!(target_endian = "little") {
-            (Endianness32::Little, Endianness64::Little)
+            (Endianness::Little, Endianness::Little)
         } else {
-            (Endianness32::Big, Endianness64::Big)
+            (Endianness::Big, Endianness::Big)
         };
 
         debug!("Host system 32-bit endianness: {endianness32:?}");
@@ -900,13 +900,13 @@ impl Trajectory {
             if header_contents_size_bytes[0] != 0 && header_contents_size_bytes[7] == 0 {
                 // If the architecture endianess is little endian no byte swap will be needed.
                 // Otherwise use the functions to swap to little endian
-                if self.endianness32 == Endianness32::Little {
+                if self.endianness32 == Endianness::Little {
                     self.input_swap32 = None;
                 } else {
                     self.input_swap32 = Some(utils::swap_byte_order_little_endian_32);
                 }
 
-                if self.endianness64 == Endianness64::Little {
+                if self.endianness64 == Endianness::Little {
                     self.input_swap64 = None;
                 } else {
                     self.input_swap64 = Some(utils::swap_byte_order_little_endian_64);
@@ -916,13 +916,13 @@ impl Trajectory {
             else {
                 // If the architecture endianness is big endian no byte swap
                 // will be needed. Otherwise use the functions to swap to big endian
-                if self.endianness32 == Endianness32::Big {
+                if self.endianness32 == Endianness::Big {
                     self.input_swap32 = None;
                 } else {
                     self.input_swap32 = Some(utils::swap_byte_order_big_endian_32);
                 }
 
-                if self.endianness64 == Endianness64::Big {
+                if self.endianness64 == Endianness::Big {
                     self.input_swap64 = None;
                 } else {
                     self.input_swap64 = Some(utils::swap_byte_order_big_endian_64);
