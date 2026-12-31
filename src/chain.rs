@@ -36,14 +36,14 @@ impl Chain {
             .expect("init input_file");
         self.id = utils::read_u64(
             inp_file,
-            trajectory_data.endianness64,
+            trajectory_data.endianness,
             trajectory_data.input_swap64,
             hasher.as_deref_mut(),
         );
         self.name = utils::fread_str(inp_file, hasher.as_deref_mut());
         utils::read_u64(
             inp_file,
-            trajectory_data.endianness64,
+            trajectory_data.endianness,
             trajectory_data.input_swap64,
             hasher,
         )

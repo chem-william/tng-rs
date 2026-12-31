@@ -6,26 +6,15 @@ use md5::{Digest, Md5};
 
 use crate::{MAX_STR_LEN, TngError};
 
-/// Represents the endianness of 32 bit values
+/// Represents the byte order of multi-byte values
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum Endianness32 {
+pub(crate) enum Endianness {
     Little,
     Big,
-    BytePairSwap,
 }
 
-/// Represents the endianness of 32 bit values
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum Endianness64 {
-    Little,
-    Big,
-    QuadSwap,
-    BytePairSwap,
-    ByteSwap,
-}
-
-pub(crate) type SwapFn32 = fn(Endianness32, &mut u32);
-pub(crate) type SwapFn64 = fn(Endianness64, &mut u64);
+pub(crate) type SwapFn32 = fn(Endianness, &mut u32);
+pub(crate) type SwapFn64 = fn(Endianness, &mut u64);
 
 /// Splits the first `N` bytes off `buf` and advances it past them.
 ///
@@ -42,53 +31,36 @@ pub(crate) fn take_bytes<const N: usize>(buf: &mut &[u8]) -> [u8; N] {
 }
 
 /// Swaps the byte order of a 32-bit numerical variable to big endian
-pub fn swap_byte_order_big_endian_32(endianness: Endianness32, raw: &mut u32) {
+pub(crate) fn swap_byte_order_big_endian_32(endianness: Endianness, raw: &mut u32) {
     match endianness {
         // Byte order is reversed
-        Endianness32::Little => {
+        Endianness::Little => {
             *raw = raw.swap_bytes();
         }
         // Already correct
-        Endianness32::Big => {}
-        // Byte pair swap
-        Endianness32::BytePairSwap => {
-            *raw = ((*raw & 0xFFFF_0000) >> 16) | ((*raw & 0x0000_FFFF) << 16);
-        }
+        Endianness::Big => {}
     }
 }
 
 /// Swaps the byte order of a 64-bit numerical variable to big endian
-pub fn swap_byte_order_big_endian_64(endianness: Endianness64, raw: &mut u64) {
+pub(crate) fn swap_byte_order_big_endian_64(endianness: Endianness, raw: &mut u64) {
     match endianness {
         // Byte order is reversed
-        Endianness64::Little => {
+        Endianness::Little => {
             *raw = raw.swap_bytes();
         }
         // Already correct
-        Endianness64::Big => {}
-        Endianness64::QuadSwap => {
-            *raw = ((*raw & 0xFFFF_FFFF_0000_0000) >> 32) | ((*raw & 0x0000_0000_FFFF_FFFF) << 32);
-        }
-        Endianness64::BytePairSwap => {
-            *raw = ((*raw & 0xFFFF_0000_FFFF_0000) >> 16) | ((*raw & 0x0000_FFFF_0000_FFFF) << 16);
-        }
-        Endianness64::ByteSwap => {
-            *raw = ((*raw & 0xFF00_FF00_FF00_FF00) >> 8) | ((*raw & 0x00FF_00FF_00FF_00FF) << 8);
-        }
+        Endianness::Big => {}
     }
 }
 
 /// Swaps the byte order of a 32-bit numerical variable to little endian
-pub fn swap_byte_order_little_endian_32(endianness: Endianness32, raw: &mut u32) {
+pub(crate) fn swap_byte_order_little_endian_32(endianness: Endianness, raw: &mut u32) {
     match endianness {
-        Endianness32::Little => {
+        Endianness::Little => {
             // Already little‐endian; no action needed
         }
-        Endianness32::BytePairSwap => {
-            // Swap each byte pair: 0xAABBCCDD → 0xBBAADDCC
-            *raw = ((*raw & 0xFF00_FF00) >> 8) | ((*raw & 0x00FF_00FF) << 8);
-        }
-        Endianness32::Big => {
+        Endianness::Big => {
             // Reverse all bytes: 0xAABBCCDD → 0xDDCCBBAA
             *raw = raw.swap_bytes();
         }
@@ -96,33 +68,12 @@ pub fn swap_byte_order_little_endian_32(endianness: Endianness32, raw: &mut u32)
 }
 
 /// Swaps the byte order of a 64-bit numerical variable to little endian
-pub fn swap_byte_order_little_endian_64(endianness: Endianness64, raw: &mut u64) {
+pub(crate) fn swap_byte_order_little_endian_64(endianness: Endianness, raw: &mut u64) {
     match endianness {
         // Already correct
-        Endianness64::Little => {}
+        Endianness::Little => {}
         // Byte order is reversed
-        Endianness64::Big => *raw = raw.swap_bytes(),
-        // Byte quad swapped big endian to little endian
-        Endianness64::QuadSwap => {
-            *raw = ((*raw & 0xFF00_0000_FF00_0000) >> 24)
-                | ((*raw & 0x00FF_0000_00FF_0000) >> 8)
-                | ((*raw & 0x0000_FF00_0000_FF00) << 8)
-                | ((*raw & 0x0000_00FF_0000_00FF) << 24);
-        }
-        // Byte pair swapped big endian to little endian
-        Endianness64::BytePairSwap => {
-            *raw = ((*raw & 0xFF00_FF00_0000_0000) >> 40)
-                | ((*raw & 0x00FF_00FF_0000_0000) >> 24)
-                | ((*raw & 0x0000_0000_FF00_FF00) << 24)
-                | ((*raw & 0x0000_0000_00FF_00FF) << 40);
-        }
-        // Byte pair swapped big endian to little endian
-        Endianness64::ByteSwap => {
-            *raw = ((*raw & 0xFFFF_0000_0000_0000) >> 48)
-                | ((*raw & 0x0000_FFFF_0000_0000) >> 16)
-                | ((*raw & 0x0000_0000_FFFF_0000) << 16)
-                | ((*raw & 0x0000_0000_0000_FFFF) << 48);
-        }
+        Endianness::Big => *raw = raw.swap_bytes(),
     }
 }
 
@@ -150,7 +101,7 @@ pub fn read_u8(input_file: &mut File, hasher: Option<&mut Md5>) -> u8 {
 
 pub fn read_u64(
     input_file: &mut File,
-    endianness: Endianness64,
+    endianness: Endianness,
     input_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) -> u64 {
@@ -165,7 +116,7 @@ pub fn read_u64(
 
 pub fn read_i64(
     input_file: &mut File,
-    endianness: Endianness64,
+    endianness: Endianness,
     input_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) -> i64 {
@@ -177,7 +128,7 @@ pub fn read_i64(
 
 pub fn read_f64(
     input_file: &mut File,
-    endianness: Endianness64,
+    endianness: Endianness,
     input_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) -> f64 {
@@ -280,7 +231,7 @@ pub fn fread_str<R: Read>(input_file: &mut R, hasher: Option<&mut Md5>) -> Strin
 pub fn write_u64(
     output_file: &mut File,
     src: u64,
-    endianness: Endianness64,
+    endianness: Endianness,
     output_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) {
@@ -301,7 +252,7 @@ pub fn write_u64(
 pub fn write_i64(
     output_file: &mut File,
     src: i64,
-    endianness: Endianness64,
+    endianness: Endianness,
     output_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) {
@@ -327,7 +278,7 @@ pub fn write_i64(
 pub fn write_f64(
     output_file: &mut File,
     src: f64,
-    endianness: Endianness64,
+    endianness: Endianness,
     output_swap64: Option<SwapFn64>,
     hasher: Option<&mut Md5>,
 ) {
@@ -434,95 +385,5 @@ mod tests {
         let mut cursor = make_cursor(&data);
         let result = fread_str(&mut cursor, None);
         assert_eq!(result, "��");
-    }
-
-    // ── Middle-endian (BytePairSwap) 32-bit swap tests ────────────────
-
-    #[test]
-    fn swap_big_endian_32_from_byte_pair_swap() {
-        // BytePairSwap: swap 16-bit halves
-        let mut val: u32 = 0xAABB_CCDD;
-        swap_byte_order_big_endian_32(Endianness32::BytePairSwap, &mut val);
-        assert_eq!(val, 0xCCDD_AABB);
-    }
-
-    #[test]
-    fn swap_little_endian_32_from_byte_pair_swap() {
-        // BytePairSwap: swap adjacent bytes within each 16-bit half
-        // 0xAABB_CCDD → [BB,AA,DD,CC] = 0xBBAA_DDCC
-        let mut val: u32 = 0xAABB_CCDD;
-        swap_byte_order_little_endian_32(Endianness32::BytePairSwap, &mut val);
-        assert_eq!(val, 0xBBAA_DDCC);
-    }
-
-    // ── Middle-endian 64-bit swap tests ────────────────────────────────
-
-    #[test]
-    fn swap_big_endian_64_from_quad_swap() {
-        // QuadSwap: swap 32-bit halves
-        let mut val: u64 = 0x0123_4567_89AB_CDEF;
-        swap_byte_order_big_endian_64(Endianness64::QuadSwap, &mut val);
-        assert_eq!(val, 0x89AB_CDEF_0123_4567);
-    }
-
-    #[test]
-    fn swap_big_endian_64_from_byte_pair_swap() {
-        // BytePairSwap: swap 16-bit halves within each 32-bit half
-        let mut val: u64 = 0x0123_4567_89AB_CDEF;
-        swap_byte_order_big_endian_64(Endianness64::BytePairSwap, &mut val);
-        assert_eq!(val, 0x4567_0123_CDEF_89AB);
-    }
-
-    #[test]
-    fn swap_big_endian_64_from_byte_swap() {
-        // ByteSwap: swap bytes within each 16-bit pair
-        let mut val: u64 = 0x0123_4567_89AB_CDEF;
-        swap_byte_order_big_endian_64(Endianness64::ByteSwap, &mut val);
-        assert_eq!(val, 0x2301_6745_AB89_EFCD);
-    }
-
-    #[test]
-    fn swap_little_endian_64_from_quad_swap() {
-        let mut val: u64 = 0x0123_4567_89AB_CDEF;
-        swap_byte_order_little_endian_64(Endianness64::QuadSwap, &mut val);
-        let expected: u64 = {
-            let mut v = 0x0123_4567_89AB_CDEF_u64;
-            v = ((v & 0xFF00_0000_FF00_0000) >> 24)
-                | ((v & 0x00FF_0000_00FF_0000) >> 8)
-                | ((v & 0x0000_FF00_0000_FF00) << 8)
-                | ((v & 0x0000_00FF_0000_00FF) << 24);
-            v
-        };
-        assert_eq!(val, expected);
-    }
-
-    #[test]
-    fn swap_little_endian_64_from_byte_pair_swap() {
-        let mut val: u64 = 0x0123_4567_89AB_CDEF;
-        swap_byte_order_little_endian_64(Endianness64::BytePairSwap, &mut val);
-        let expected: u64 = {
-            let mut v = 0x0123_4567_89AB_CDEF_u64;
-            v = ((v & 0xFF00_FF00_0000_0000) >> 40)
-                | ((v & 0x00FF_00FF_0000_0000) >> 24)
-                | ((v & 0x0000_0000_FF00_FF00) << 24)
-                | ((v & 0x0000_0000_00FF_00FF) << 40);
-            v
-        };
-        assert_eq!(val, expected);
-    }
-
-    #[test]
-    fn swap_little_endian_64_from_byte_swap() {
-        let mut val: u64 = 0x0123_4567_89AB_CDEF;
-        swap_byte_order_little_endian_64(Endianness64::ByteSwap, &mut val);
-        let expected: u64 = {
-            let mut v = 0x0123_4567_89AB_CDEF_u64;
-            v = ((v & 0xFFFF_0000_0000_0000) >> 48)
-                | ((v & 0x0000_FFFF_0000_0000) >> 16)
-                | ((v & 0x0000_0000_FFFF_0000) << 16)
-                | ((v & 0x0000_0000_0000_FFFF) << 48);
-            v
-        };
-        assert_eq!(val, expected);
     }
 }
