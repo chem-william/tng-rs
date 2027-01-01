@@ -8,8 +8,6 @@ A Rust port of the Trajectory Next Generation (TNG) library. The original librar
 
 The port matches the behavior at commit `f8d55273` at [https://gitlab.com/gromacs/tng](https://gitlab.com/gromacs/tng).
 
-A few bug fixes has been commited. These have been and will be tagged with (extra) to more easily distinguish code changes from the original TNG lib.
-
 ## Development
 You can run the tests with debug output in the following way:
 ```bash
@@ -31,3 +29,12 @@ Consider citing original paper developing the TNG format -- ["An efficient and e
 
 ## LLM usage
 Parts of the code has been translated with the use of large language models (LLMs). All code has been reviewed by humans.
+
+## Bug fixes compared to the C lib
+These commits fix bugs in the original C library, so the behavior differs from it on purpose:
+
+- [`96ab3d5`](https://github.com/chem-william/tng-rs/commit/96ab3d54d977cc4af6412a30cb242ed1185c7f06): `util_trajectory_next_frame_present_data_blocks_find` remembers the frame it found, so repeated calls move forward even if the data is not read in between. C only updates this when the data is read.
+- [`f15c77d`](https://github.com/chem-william/tng-rs/commit/f15c77d4413f664b798316048af084b66f555009): Range reads apply the particle mapping in every frame set. C does not load the mapping for the first frame set of a range, so those particles are returned in their local order.
+- [`cf13f9c`](https://github.com/chem-william/tng-rs/commit/cf13f9ccacc6aa68a1068217c2b3c6bc61d12683): Reading a block whose particle mapping points past the frame set's particle count widens the output to fit. C writes outside its buffer.
+- [`2edd161`](https://github.com/chem-william/tng-rs/commit/2edd161a930c1fcc81d25c6c3217cc4b446971a6): Frame set pointers are always written in the byte order of the file. C swaps the same value again before each write, so every second pointer ends up in the wrong byte order when the file and the host differ.
+- [`827e687`](https://github.com/chem-william/tng-rs/commit/827e68763b027f0137bac3aaa7d56969a66d982f): `data_get_stride_length` returns the stride length of non-particle data, such as the box shape. C leaves the output unset.
