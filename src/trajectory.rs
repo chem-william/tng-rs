@@ -40,6 +40,8 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 
 const USE_HASH: bool = true;
+/// Error message for a block header of size 0, which marks the end of the blocks.
+const EMPTY_BLOCK_HEADER: &str = "header_contents_size was 0";
 
 /// A numeric type a data block can be decoded into.
 ///
@@ -884,10 +886,7 @@ impl Trajectory {
         block.header_contents_size = u64::from_ne_bytes(header_contents_size_bytes);
 
         if block.header_contents_size == 0 {
-            block.id = BlockID::Unknown;
-            return Err(TngError::Constraint(
-                "header_contents_size was 0. block.id is BlockID::Unknown".to_string(),
-            ));
+            return Err(TngError::Constraint(EMPTY_BLOCK_HEADER.to_string()));
         }
 
         // If this was the size of the general info block, check the endianness
@@ -2279,9 +2278,8 @@ impl Trajectory {
             BlockID::ParticleMapping => self.trajectory_mapping_block_read(block, hash_mode)?,
             BlockID::GeneralInfo => self.general_info_block_read(block, hash_mode)?,
             BlockID::Molecules => self.molecules_block_read(block, hash_mode)?,
-            // id if id >= BlockID::TrajBoxShape => self.data_block_contents_read(block),
             id => {
-                if id >= BlockID::TrajBoxShape {
+                if id.is_data_block() {
                     self.data_block_contents_read(block, hash_mode)?;
                 } else {
                     // We skip to the next block
@@ -2323,15 +2321,11 @@ impl Trajectory {
             while prev_pos < self.input_file_len {
                 match self.block_header_read(&mut block) {
                     Ok(()) => {}
-                    Err(TngError::Constraint(msg))
-                        if msg == "header_contents_size was 0. block.id is BlockID::Unknown" =>
-                    {
-                        break;
-                    }
+                    Err(TngError::Constraint(msg)) if msg == EMPTY_BLOCK_HEADER => break,
                     Err(err) => return Err(err),
                 }
 
-                if block.id == BlockID::Unknown || block.id == BlockID::TrajectoryFrameSet {
+                if block.id == BlockID::TrajectoryFrameSet {
                     break;
                 }
 
@@ -2518,7 +2512,7 @@ impl Trajectory {
         );
         utils::write_u64(
             out_file,
-            block.id as u64,
+            block.id.to_u64(),
             self.endianness,
             self.output_swap64,
             None,
@@ -4378,7 +4372,6 @@ impl Trajectory {
         // TODO: error handling
         while len < self.input_file_len
             && self.block_header_read(&mut block).is_ok()
-            && block.id != BlockID::Unknown
             && block.id != BlockID::TrajectoryFrameSet
         {
             len += block.header_contents_size + block.block_contents_size;
@@ -5023,10 +5016,7 @@ impl Trajectory {
             let mut file_pos = self.get_input_file_position();
             // Read all blocks until next frame set block
             self.block_header_read(&mut block)?;
-            while file_pos < self.input_file_len
-                && block.id != BlockID::TrajectoryFrameSet
-                && block.id != BlockID::Unknown
-            {
+            while file_pos < self.input_file_len && block.id != BlockID::TrajectoryFrameSet {
                 self.block_read_next(&mut block, hash_mode)?;
                 file_pos = self.get_input_file_position();
                 if file_pos < self.input_file_len {
@@ -5192,9 +5182,8 @@ impl Trajectory {
                 if file_pos >= self.input_file_len {
                     break;
                 }
-                match block.id {
-                    BlockID::Unknown | BlockID::TrajectoryFrameSet => break,
-                    _ => {}
+                if block.id == BlockID::TrajectoryFrameSet {
+                    break;
                 }
 
                 // Use hash by default
@@ -5410,10 +5399,7 @@ impl Trajectory {
         let mut file_pos = self.get_input_file_position();
         let input_file_len = self.input_file_len;
         self.block_header_read(&mut block)?;
-        while file_pos < input_file_len
-            && block.id != BlockID::TrajectoryFrameSet
-            && block.id != BlockID::Unknown
-        {
+        while file_pos < input_file_len && block.id != BlockID::TrajectoryFrameSet {
             if block.id == block_id || block.id == BlockID::ParticleMapping {
                 if block.id == block_id {
                     found_data_block = true;
@@ -5498,7 +5484,7 @@ impl Trajectory {
 
         // Read block headers first to see what block is found
         self.block_header_read(&mut block)?;
-        if block.id != BlockID::TrajectoryFrameSet || block.id == BlockID::Unknown {
+        if block.id != BlockID::TrajectoryFrameSet {
             return Err(TngError::Critical(format!(
                 "Cannot read block header at pos {file_pos}"
             )));
@@ -5509,33 +5495,30 @@ impl Trajectory {
 
         // TODO: make this fallible?
         self.block_read_next(&mut block, hash_mode)?;
-        if block.id != BlockID::Unknown {
-            self.n_trajectory_frame_sets += 1;
-            file_pos = self.get_input_file_position();
+        self.n_trajectory_frame_sets += 1;
+        file_pos = self.get_input_file_position();
 
-            // Read all blocks until next frame set block
-            self.block_header_read(&mut block)?;
-            loop {
-                if file_pos >= self.input_file_len {
-                    break;
-                }
-                match block.id {
-                    BlockID::Unknown | BlockID::TrajectoryFrameSet => break,
-                    _ => {}
-                }
-                self.block_read_next(&mut block, hash_mode)?;
-                file_pos = self.get_input_file_position();
-                if file_pos < self.input_file_len {
-                    self.block_header_read(&mut block)?;
-                }
+        // Read all blocks until next frame set block
+        self.block_header_read(&mut block)?;
+        loop {
+            if file_pos >= self.input_file_len {
+                break;
             }
-
             if block.id == BlockID::TrajectoryFrameSet {
-                self.input_file
-                    .as_ref()
-                    .expect("init input_file")
-                    .seek(SeekFrom::Start(file_pos))?;
+                break;
             }
+            self.block_read_next(&mut block, hash_mode)?;
+            file_pos = self.get_input_file_position();
+            if file_pos < self.input_file_len {
+                self.block_header_read(&mut block)?;
+            }
+        }
+
+        if block.id == BlockID::TrajectoryFrameSet {
+            self.input_file
+                .as_ref()
+                .expect("init input_file")
+                .seek(SeekFrom::Start(file_pos))?;
         }
         Ok(())
     }
@@ -6071,7 +6054,6 @@ impl Trajectory {
         self.block_header_read(&mut block)?;
         while file_pos < i64::try_from(self.input_file_len).expect("i64 from u64")
             && block.id != BlockID::TrajectoryFrameSet
-            && block.id != BlockID::Unknown
         {
             if block.id == match_block_id {
                 self.block_read_next(&mut block, hash_mode)?;
@@ -8405,10 +8387,7 @@ impl Trajectory {
             if file_pos < self.input_file_len {
                 let mut block = GenBlock::new();
                 self.block_header_read(&mut block)?;
-                while file_pos < self.input_file_len
-                    && block.id != BlockID::TrajectoryFrameSet
-                    && block.id != BlockID::Unknown
-                {
+                while file_pos < self.input_file_len && block.id != BlockID::TrajectoryFrameSet {
                     self.block_read_next(&mut block, USE_HASH)?;
                     file_pos = self.get_input_file_position();
                     if file_pos < self.input_file_len {
@@ -9590,6 +9569,95 @@ mod tests {
             file_positions.windows(2).all(|pair| pair[0] == pair[1]),
             "{file_positions:?}"
         );
+    }
+
+    #[test]
+    fn blocks_after_an_unknown_block_are_read() {
+        let original = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("test_files")
+            .join("argon_npt_compressed.tng");
+        let bytes = std::fs::read(original).unwrap();
+        // The ID is stored 24 bytes before the name: 8 bytes of ID and the 16-byte MD5 hash.
+        let name = b"BOX SHAPE\0";
+        let id_positions: Vec<usize> = bytes
+            .windows(name.len())
+            .enumerate()
+            .filter(|(_, window)| window == name)
+            .map(|(name_pos, _)| name_pos - 24)
+            .collect();
+        assert!(!id_positions.is_empty());
+
+        // The box shape comes before the positions. One ID is read as data, the others are skipped.
+        for (raw, is_data) in [
+            (0x1000_0000_2000_0042_u64, true),
+            (0x42, false),
+            (u64::MAX, false),
+        ] {
+            let mut patched = bytes.clone();
+            for &pos in &id_positions {
+                let id = &mut patched[pos..pos + 8];
+                let box_shape = BlockID::TrajBoxShape.to_u64();
+                if *id == box_shape.to_le_bytes() {
+                    id.copy_from_slice(&raw.to_le_bytes());
+                } else {
+                    assert_eq!(*id, box_shape.to_be_bytes());
+                    id.copy_from_slice(&raw.to_be_bytes());
+                }
+            }
+            let path = std::env::temp_dir().join(format!("tng_rs_unknown_block_{raw:x}.tng"));
+            std::fs::write(&path, patched).unwrap();
+
+            let mut traj = Trajectory::new();
+            traj.util_trajectory_open(&path, 'r').unwrap();
+            traj.frame_set_read_next(USE_HASH).unwrap();
+            assert!(traj.data_block_ref(BlockID::TrajPositions, true).is_some());
+            let unknown = traj.data_block_ref(BlockID::Other(raw), false);
+            assert_eq!(unknown.is_some(), is_data, "ID {raw:#x}");
+
+            // Range reads scan the blocks in a separate loop.
+            let mut traj = Trajectory::new();
+            traj.util_trajectory_open(&path, 'r').unwrap();
+            let (positions, _) = traj.util_pos_read_range(0, 0).unwrap();
+            assert_eq!(positions.len(), 3000, "ID {raw:#x}");
+
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn custom_data_blocks_round_trip() {
+        let (mut traj, path) = two_particle_trajectory("tng_rs_custom_data_blocks.tng");
+        let blocks = [
+            (BlockID::Other(0x1000_0000_2000_0001), [1.0, 2.0]),
+            (BlockID::Other(0x1000_0000_2000_0002), [3.0, 4.0]),
+        ];
+        traj.frame_set_new(0, 2).unwrap();
+        for (id, values) in &blocks {
+            traj.data_block_add(
+                *id,
+                "CUSTOM",
+                DataType::Double,
+                &BlockType::Trajectory,
+                2,
+                1,
+                1,
+                Compression::Uncompressed,
+                Some(&f64_bytes(values)),
+            )
+            .unwrap();
+        }
+        traj.frame_set_write(USE_HASH).unwrap();
+        traj.util_trajectory_close().unwrap();
+
+        let mut traj = Trajectory::new();
+        traj.util_trajectory_open(&path, 'r').unwrap();
+        traj.frame_set_read_next(USE_HASH).unwrap();
+        for (id, values) in blocks {
+            let (read, ..) = traj.data_get(id).unwrap();
+            assert_eq!(read, values, "{id:?}");
+        }
+
+        let _ = std::fs::remove_file(path);
     }
 
     fn f64_bytes(values: &[f64]) -> Vec<u8> {
