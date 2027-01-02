@@ -4428,7 +4428,7 @@ impl Trajectory {
                 count += n_atoms * mol_count;
                 continue;
             }
-            let residue_idx = mol.atoms[(nr % n_atoms) as usize].residue_index?;
+            let residue_idx = mol.atoms[((nr - count) % n_atoms) as usize].residue_index?;
             return Some(i64::try_from(mol.residues[residue_idx].id).expect("u64 to i64"));
         }
         None
@@ -4455,7 +4455,7 @@ impl Trajectory {
                 offset += n_residues * mol_count;
                 continue;
             }
-            let residue_idx = mol.atoms[(nr % n_atoms) as usize]
+            let residue_idx = mol.atoms[((nr - count) % n_atoms) as usize]
                 .residue_index
                 .expect("residue index");
             offset += n_residues * ((nr - count) / n_atoms);
@@ -4506,7 +4506,7 @@ impl Trajectory {
                 count += n_atoms * mol_count;
                 continue;
             }
-            let atom = &mol.atoms[(nr % n_atoms) as usize];
+            let atom = &mol.atoms[((nr - count) % n_atoms) as usize];
             let residue_index = atom.residue_index.expect("atom in residue");
             let chain_index = &mol.residues[residue_index]
                 .chain_index
@@ -4541,7 +4541,7 @@ impl Trajectory {
                 count += n_atoms * mol_count;
                 continue;
             }
-            let atom = &mol.atoms[(nr % n_atoms) as usize];
+            let atom = &mol.atoms[((nr - count) % n_atoms) as usize];
             let residue_index = atom.residue_index.expect("atom in residue");
             return Self::validate_get_name_len(
                 &mol.residues[residue_index].name,
@@ -4567,7 +4567,7 @@ impl Trajectory {
                 count += n_atoms * mol_count;
                 continue;
             }
-            let atom = &mol.atoms[(nr % n_atoms) as usize];
+            let atom = &mol.atoms[((nr - count) % n_atoms) as usize];
             return Self::validate_get_name_len(&atom.name, "atom name", max_len);
         }
         Err(TngError::NotFound(
@@ -4588,7 +4588,7 @@ impl Trajectory {
                 count += n_atoms * mol_count;
                 continue;
             }
-            let atom = &mol.atoms[(nr % n_atoms) as usize];
+            let atom = &mol.atoms[((nr - count) % n_atoms) as usize];
             return atom.atom_type.clone();
         }
         String::new()
@@ -9701,6 +9701,55 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn particle_lookups_account_for_preceding_molecules() {
+        let mut traj = Trajectory::new();
+        // One molecule of 2 atoms, then two molecules of 3 atoms in two chains. The atom count of
+        // the first molecule is not a multiple of 3, so ignoring it gives the wrong atoms.
+        let first = traj.add_molecule("first");
+        let chain = traj.add_chain(first, "A");
+        let residue = traj.chain_residue_w_id_add(first, chain, "RA", 0);
+        traj.residue_atom_add(first, residue, "a0", "ta0");
+        traj.residue_atom_add(first, residue, "a1", "ta1");
+        traj.molecule_cnt_set(first, 1);
+
+        let second = traj.add_molecule("second");
+        let chain = traj.add_chain(second, "B");
+        let residue = traj.chain_residue_w_id_add(second, chain, "RB", 0);
+        traj.residue_atom_add(second, residue, "b0", "tb0");
+        let chain = traj.add_chain(second, "C");
+        let residue = traj.chain_residue_w_id_add(second, chain, "RC", 1);
+        traj.residue_atom_add(second, residue, "c0", "tc0");
+        traj.residue_atom_add(second, residue, "c1", "tc1");
+        traj.molecule_cnt_set(second, 2);
+
+        // (atom, atom type, residue, chain, residue ID, global residue ID)
+        let expected = [
+            ("a0", "ta0", "RA", "A", 0, 0),
+            ("a1", "ta1", "RA", "A", 0, 0),
+            ("b0", "tb0", "RB", "B", 0, 1),
+            ("c0", "tc0", "RC", "C", 1, 2),
+            ("c1", "tc1", "RC", "C", 1, 2),
+            ("b0", "tb0", "RB", "B", 0, 3),
+            ("c0", "tc0", "RC", "C", 1, 4),
+            ("c1", "tc1", "RC", "C", 1, 4),
+        ];
+        assert_eq!(traj.num_particles_get(), 8);
+        for (nr, expected) in (0..).zip(expected) {
+            let found = (
+                traj.atom_name_of_particle_nr_get(nr, MAX_STR_LEN).unwrap(),
+                &*traj.atom_type_of_particle_nr_get(nr),
+                traj.residue_name_of_particle_nr_get(nr, MAX_STR_LEN)
+                    .unwrap(),
+                traj.chain_name_of_particle_nr_get(nr, MAX_STR_LEN).unwrap(),
+                traj.residue_id_of_particle_nr_get(nr).unwrap(),
+                traj.global_residue_id_of_particle_nr_get(nr).unwrap(),
+            );
+            assert_eq!(found, expected, "particle {nr}");
+        }
+        assert!(traj.atom_name_of_particle_nr_get(8, MAX_STR_LEN).is_err());
     }
 
     fn f64_bytes(values: &[f64]) -> Vec<u8> {
