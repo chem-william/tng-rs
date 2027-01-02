@@ -809,7 +809,7 @@ fn find_block_contents(bytes: &[u8], id: BlockID) -> Option<std::ops::Range<usiz
         if header_contents_size == 0 {
             break;
         }
-        if block_id == id as u64 {
+        if block_id == id.to_u64() {
             let start = offset + header_contents_size;
             return Some(start..start + block_contents_size);
         }
@@ -839,14 +839,14 @@ fn find_block_contents_handles_both_byte_orders() {
     let mut little = Vec::new();
     little.extend_from_slice(&HEADER.to_le_bytes());
     little.extend_from_slice(&CONTENTS.to_le_bytes());
-    little.extend_from_slice(&(BlockID::TrajPositions as u64).to_le_bytes());
+    little.extend_from_slice(&BlockID::TrajPositions.to_u64().to_le_bytes());
     little.resize(HEADER as usize, 0);
     little.extend_from_slice(&[0xAB; CONTENTS as usize]);
 
     let mut big = Vec::new();
     big.extend_from_slice(&HEADER.to_be_bytes());
     big.extend_from_slice(&CONTENTS.to_be_bytes());
-    big.extend_from_slice(&(BlockID::TrajPositions as u64).to_be_bytes());
+    big.extend_from_slice(&BlockID::TrajPositions.to_u64().to_be_bytes());
     big.resize(HEADER as usize, 0);
     big.extend_from_slice(&[0xCD; CONTENTS as usize]);
 
