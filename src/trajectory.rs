@@ -6837,6 +6837,9 @@ impl Trajectory {
 
     /// High-level function for opening and initializing a TNG trajectory
     ///
+    /// `mode` is `'r'` to read, `'w'` to write a new file or `'a'` to append to an existing one.
+    /// Mode `'w'` overwrites an existing file.
+    ///
     /// # Panics
     ///
     /// Panics if reopening the trajectory hits an internal initialization invariant, such as a
@@ -6855,7 +6858,9 @@ impl Trajectory {
         *self = Trajectory::new();
 
         if mode == 'w' {
+            // The new file is still empty, so there is nothing to read.
             self.output_file_set(filename);
+            return Ok(());
         }
         self.input_file_set(filename);
 
@@ -9569,6 +9574,44 @@ mod tests {
             file_positions.windows(2).all(|pair| pair[0] == pair[1]),
             "{file_positions:?}"
         );
+    }
+
+    #[test]
+    fn util_trajectory_open_in_write_mode_creates_a_writable_file() {
+        let path = std::env::temp_dir().join("tng_rs_open_write_mode.tng");
+        // The first open creates the file, the second one overwrites it.
+        let _ = std::fs::remove_file(&path);
+        for name in ["first", "second"] {
+            let mut traj = Trajectory::new();
+            traj.util_trajectory_open(&path, 'w').unwrap();
+            traj.set_first_program_name(name);
+            traj.file_headers_write(USE_HASH).unwrap();
+            traj.frame_set_new(0, 2).unwrap();
+            traj.data_block_add(
+                BlockID::TrajBoxShape,
+                "BOX SHAPE",
+                DataType::Double,
+                &BlockType::Trajectory,
+                2,
+                1,
+                1,
+                Compression::Uncompressed,
+                Some(&f64_bytes(&[1.0, 2.0])),
+            )
+            .unwrap();
+            traj.frame_set_write(USE_HASH).unwrap();
+            traj.util_trajectory_close().unwrap();
+
+            let mut traj = Trajectory::new();
+            traj.util_trajectory_open(&path, 'r').unwrap();
+            assert_eq!(traj.first_program_name, name);
+            assert_eq!(traj.num_frames_get().unwrap(), 2);
+            traj.frame_set_read_next(USE_HASH).unwrap();
+            let (values, ..) = traj.data_get(BlockID::TrajBoxShape).unwrap();
+            assert_eq!(values, [1.0, 2.0]);
+        }
+
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
